@@ -57,7 +57,8 @@ export interface LoginResponse extends MeResponse {
 
 export const api = {
   config: () => request<PublicConfig>("/api/config"),
-  loginWithTelegram: (initData: string) => request<LoginResponse>("/api/auth/telegram", { method: "POST", body: { initData } }),
+  loginWithTelegram: (initData: string, startParam?: string) =>
+    request<LoginResponse>("/api/auth/telegram", { method: "POST", body: { initData, ...(startParam ? { startParam } : {}) } }),
   loginDev: (id: number, firstName: string) =>
     request<LoginResponse>("/api/auth/dev", { method: "POST", body: { id, firstName } }),
   me: (token: string) => request<MeResponse>("/api/me", { token }),

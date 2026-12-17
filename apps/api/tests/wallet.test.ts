@@ -3,7 +3,7 @@ import request from "supertest";
 import type { AppInstance } from "../src/app";
 import { AppError } from "../src/errors";
 import { moveCoins } from "../src/services/wallet";
-import { ADMIN_TELEGRAM_ID, createTestApp, login, userInitData } from "./helpers";
+import { ADMIN_TELEGRAM_ID, TEST_BOT_TOKEN, createTestApp, login, userInitData } from "./helpers";
 
 let app: AppInstance;
 
@@ -63,6 +63,39 @@ describe("auth endpoints", () => {
     // Unknown referral code is ignored, not an error.
     const other = await login(app, 1005, { startParam: "ref_DOESNOTEXIST" });
     expect(other.balance).toBe(500);
+  });
+
+  it("accepts a referral code passed as a login fallback parameter", async () => {
+    const referrer = await login(app, 1012);
+    const res = await request(app.app)
+      .post("/api/auth/telegram")
+      .send({ initData: userInitData(1013), startParam: `ref_${referrer.user.referralCode}` })
+      .expect(200);
+    const rows = await app.db.query<{ status: string }>("SELECT status FROM referrals WHERE referee_id = $1", [res.body.user.id]);
+    expect(rows.rows[0]?.status).toBe("pending");
+
+    // Malformed or non-referral parameters are ignored.
+    const bogus = await request(app.app)
+      .post("/api/auth/telegram")
+      .send({ initData: userInitData(1014), startParam: "ref_../../etc" })
+      .expect(200);
+    const none = await app.db.query("SELECT 1 FROM referrals WHERE referee_id = $1", [bogus.body.user.id]);
+    expect(none.rows).toHaveLength(0);
+  });
+
+  it("lets the bot look up a referral code only with the shared bot token", async () => {
+    const user = await login(app, 1015);
+    await request(app.app).get("/api/bot/referral-code?telegramId=1015").expect(401);
+    await request(app.app).get("/api/bot/referral-code?telegramId=1015").set("x-bot-token", "wrong").expect(401);
+    const ok = await request(app.app)
+      .get("/api/bot/referral-code?telegramId=1015")
+      .set("x-bot-token", TEST_BOT_TOKEN)
+      .expect(200);
+    expect(ok.body).toEqual({ referralCode: user.user.referralCode, telegramId: 1015 });
+    await request(app.app)
+      .get("/api/bot/referral-code?telegramId=999999")
+      .set("x-bot-token", TEST_BOT_TOKEN)
+      .expect(404);
   });
 });
 

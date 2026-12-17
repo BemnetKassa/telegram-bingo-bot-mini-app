@@ -26,6 +26,7 @@ export interface TelegramWebApp {
   setBackgroundColor?(color: string): void;
   setBottomBarColor?(color: string): void;
   disableVerticalSwipes?(): void;
+  enableClosingConfirmation?(): void;
   BackButton: {
     show(): void;
     hide(): void;

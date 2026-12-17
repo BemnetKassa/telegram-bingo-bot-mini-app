@@ -42,7 +42,14 @@ export default function App() {
     try {
       let res: LoginResponse;
       if (hasTelegramInitData()) {
-        res = await api.loginWithTelegram(getWebApp()!.initData);
+        const wa = getWebApp()!;
+        const url = new URL(window.location.href);
+        const startParam =
+          wa.initDataUnsafe?.start_param ||
+          url.searchParams.get("startapp") ||
+          url.searchParams.get("tgWebAppStartParam") ||
+          undefined;
+        res = await api.loginWithTelegram(wa.initData, startParam);
       } else {
         // Browser dev mode: pick a stable guest identity (or ?dev=123&name=...).
         const params = new URLSearchParams(window.location.search);
@@ -245,11 +252,11 @@ export default function App() {
               <div className="mx-auto grid max-w-md grid-cols-3">
                 {(
                   [
-                    { key: "lobby", label: t("lobby"), Icon: IconHome },
-                    { key: "ranking", label: t("ranking"), Icon: IconTrophy },
-                    { key: "wallet", label: t("wallet"), Icon: IconWallet },
+                    { key: "lobby", target: { name: "lobby" } as View, label: t("lobby"), Icon: IconHome },
+                    { key: "ranking", target: { name: "ranking" } as View, label: t("ranking"), Icon: IconTrophy },
+                    { key: "wallet", target: { name: "wallet" } as View, label: t("wallet"), Icon: IconWallet },
                   ] as const
-                ).map(({ key, label, Icon }) => {
+                ).map(({ key, target, label, Icon }) => {
                   const active = view.name === key;
                   return (
                     <button
@@ -257,7 +264,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         haptic("select");
-                        setView({ name: key });
+                        setView(target);
                       }}
                       className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-bold transition ${
                         active ? "text-amber-300" : "text-white/40"

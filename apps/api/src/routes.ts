@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z, type ZodType } from "zod";
 import type { AppConfig } from "./config";
@@ -77,20 +78,25 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
   });
 
   // -------------------------------------------------------------------- auth
-  const loginSchema = z.object({ initData: z.string().min(1) });
+  const loginSchema = z.object({
+    initData: z.string().min(1),
+    // Fallback when the launch URL carried `?startapp=ref_CODE` but Telegram did not mirror it into initData.
+    startParam: z.string().max(64).optional(),
+  });
 
   router.post("/auth/telegram", authLimiter, async (req, res) => {
     const body = parse(loginSchema, req.body);
     if (!config.botToken) throw new AppError("AUTH_NOT_CONFIGURED", "BOT_TOKEN is not configured on the server", 503);
     const validated = validateInitData(body.initData, config.botToken, { maxAgeSeconds: config.initDataMaxAgeSeconds });
     if (!validated) throw new AppError("INVALID_INITDATA", "Telegram launch data is invalid or expired", 401);
+    const queryStartParam = body.startParam && /^ref_[0-9A-Za-z]{1,16}$/.test(body.startParam) ? body.startParam : null;
     const result = await loginOrRegister(db, config, {
       telegramId: validated.user.id,
       firstName: validated.user.first_name,
       lastName: validated.user.last_name ?? null,
       username: validated.user.username ?? null,
       language: validated.user.language_code ?? null,
-      startParam: validated.startParam ?? null,
+      startParam: validated.startParam ?? queryStartParam,
     });
     res.json(result);
   });
@@ -179,6 +185,23 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
     const session = getSessionUser(res);
     const limit = Number(req.query.limit ?? 20);
     res.json({ rows: await getUserHistory(db, session.id, Number.isFinite(limit) ? limit : 20) });
+  });
+
+  // --------------------------------------------------------------- bot bridge
+  // Lets the Telegram bot look up a player's referral code using the shared bot token.
+  router.get("/bot/referral-code", authLimiter, async (req, res) => {
+    const expected = config.botToken ?? "";
+    const provided = String(req.headers["x-bot-token"] ?? "");
+    const ok =
+      expected.length > 0 &&
+      provided.length === expected.length &&
+      timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+    if (!ok) throw new AppError("UNAUTHORIZED", "Invalid bot token", 401);
+    const telegramId = Number(req.query.telegramId);
+    if (!Number.isInteger(telegramId) || telegramId <= 0) throw new AppError("VALIDATION", "telegramId is required");
+    const user = await db.query<{ referral_code: string }>("SELECT referral_code FROM users WHERE telegram_id = $1", [telegramId]);
+    if (user.rows.length === 0) throw new AppError("USER_NOT_FOUND", "User has not opened the Mini App yet", 404);
+    res.json({ referralCode: user.rows[0].referral_code, telegramId });
   });
 
   // ------------------------------------------------------------------- admin
