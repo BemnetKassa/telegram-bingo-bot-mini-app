@@ -1,0 +1,21 @@
+{
+  "name": "telegram-bingo-bot",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "dev:api": "npm run dev -w @bingo/api",
+    "dev:bot": "npm run dev -w @bingo/bot",
+    "dev:mini-app": "npm run dev -w @bingo/mini-app"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

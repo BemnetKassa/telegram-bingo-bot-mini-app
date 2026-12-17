@@ -1,0 +1,79 @@
+import { z } from "zod";
+
+const optionalPositiveInt = z.preprocess(
+  (v) => (v === "" || v === undefined || v === null ? undefined : v),
+  z.coerce.number().int().positive().optional(),
+);
+
+const optionalString = z.preprocess(
+  (v) => (v === "" || v === undefined || v === null ? undefined : v),
+  z.string().optional(),
+);
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().positive().default(4000),
+  DATABASE_URL: optionalString,
+  PGLITE_DATA_DIR: optionalString,
+  JWT_SECRET: z.string().min(8).default("dev-secret-change-me"),
+  JWT_TTL_SECONDS: z.coerce.number().int().positive().default(60 * 60 * 24 * 7),
+  TELEGRAM_INITDATA_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(86400),
+  ADMIN_TELEGRAM_IDS: z.string().default(""),
+  STARTING_GRANT: z.coerce.number().int().nonnegative().default(500),
+  DAILY_BONUS: z.coerce.number().int().positive().default(100),
+  REFERRAL_BONUS: z.coerce.number().int().nonnegative().default(100),
+  CORS_ORIGIN: z.string().default("*"),
+  BOT_TOKEN: optionalString,
+  CALL_INTERVAL_MS: optionalPositiveInt,
+  INTERMISSION_MS: optionalPositiveInt,
+  DEV_LOGIN: z.enum(["true", "false"]).optional(),
+});
+
+export interface AppConfig {
+  env: "development" | "test" | "production";
+  port: number;
+  databaseUrl?: string;
+  pgliteDataDir?: string;
+  jwtSecret: string;
+  jwtTtlSeconds: number;
+  initDataMaxAgeSeconds: number;
+  adminIds: number[];
+  startingGrant: number;
+  dailyBonus: number;
+  referralBonus: number;
+  corsOrigin: string;
+  botToken?: string;
+  callIntervalMs?: number;
+  intermissionMs?: number;
+  allowDevLogin: boolean;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const parsed = envSchema.safeParse(env);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    throw new Error(`Invalid environment configuration: ${issues}`);
+  }
+  const e = parsed.data;
+  if (e.NODE_ENV === "production" && e.JWT_SECRET === "dev-secret-change-me") {
+    throw new Error("JWT_SECRET must be set to a strong secret in production");
+  }
+  return {
+    env: e.NODE_ENV,
+    port: e.PORT,
+    databaseUrl: e.DATABASE_URL,
+    pgliteDataDir: e.PGLITE_DATA_DIR,
+    jwtSecret: e.JWT_SECRET,
+    jwtTtlSeconds: e.JWT_TTL_SECONDS,
+    initDataMaxAgeSeconds: e.TELEGRAM_INITDATA_MAX_AGE_SECONDS,
+    adminIds: e.ADMIN_TELEGRAM_IDS.split(",").map((s) => s.trim()).filter(Boolean).map(Number).filter((n) => Number.isFinite(n)),
+    startingGrant: e.STARTING_GRANT,
+    dailyBonus: e.DAILY_BONUS,
+    referralBonus: e.REFERRAL_BONUS,
+    corsOrigin: e.CORS_ORIGIN,
+    botToken: e.BOT_TOKEN,
+    callIntervalMs: e.CALL_INTERVAL_MS,
+    intermissionMs: e.INTERMISSION_MS,
+    allowDevLogin: e.DEV_LOGIN ? e.DEV_LOGIN === "true" : e.NODE_ENV !== "production",
+  };
+}

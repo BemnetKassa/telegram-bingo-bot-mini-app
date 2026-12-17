@@ -1,0 +1,161 @@
+import type { Db } from "./types";
+
+export interface Migration {
+  id: string;
+  sql: string;
+}
+
+const INIT_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id UUID PRIMARY KEY,
+  telegram_id BIGINT UNIQUE NOT NULL,
+  username TEXT,
+  first_name TEXT NOT NULL DEFAULT 'Player',
+  last_name TEXT,
+  language TEXT NOT NULL DEFAULT 'en',
+  role TEXT NOT NULL DEFAULT 'player',
+  is_banned BOOLEAN NOT NULL DEFAULT FALSE,
+  referral_code TEXT UNIQUE NOT NULL,
+  referred_by UUID REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS wallets (
+  user_id UUID PRIMARY KEY REFERENCES users(id),
+  balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS ledger_entries (
+  id UUID PRIMARY KEY,
+  wallet_id UUID NOT NULL REFERENCES wallets(user_id),
+  game_id UUID,
+  type TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  balance_after INTEGER NOT NULL CHECK (balance_after >= 0),
+  idempotency_key TEXT NOT NULL UNIQUE,
+  metadata JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ledger_wallet_created_idx ON ledger_entries (wallet_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS rooms (
+  id UUID PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  buy_in INTEGER NOT NULL CHECK (buy_in > 0),
+  card_price INTEGER NOT NULL CHECK (card_price > 0),
+  min_players INTEGER NOT NULL DEFAULT 2,
+  max_players INTEGER NOT NULL DEFAULT 30,
+  max_cards_per_player INTEGER NOT NULL DEFAULT 4,
+  call_interval_ms INTEGER NOT NULL DEFAULT 5000,
+  intermission_ms INTEGER NOT NULL DEFAULT 30000,
+  line_share_bps INTEGER NOT NULL DEFAULT 3000,
+  rake_bps INTEGER NOT NULL DEFAULT 0,
+  bot_fill INTEGER NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS games (
+  id UUID PRIMARY KEY,
+  room_id UUID NOT NULL REFERENCES rooms(id),
+  status TEXT NOT NULL,
+  seed TEXT,
+  seed_hash TEXT NOT NULL,
+  called_numbers INTEGER[] NOT NULL DEFAULT '{}',
+  pot INTEGER NOT NULL DEFAULT 0,
+  rake INTEGER NOT NULL DEFAULT 0,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ended_at TIMESTAMPTZ,
+  winner_user_id UUID,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS games_room_started_idx ON games (room_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS game_players (
+  game_id UUID NOT NULL REFERENCES games(id),
+  player_key TEXT NOT NULL,
+  user_id UUID REFERENCES users(id),
+  display_name TEXT NOT NULL,
+  is_bot BOOLEAN NOT NULL DEFAULT FALSE,
+  card_count INTEGER NOT NULL,
+  paid_amount INTEGER NOT NULL DEFAULT 0,
+  payout INTEGER NOT NULL DEFAULT 0,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (game_id, player_key)
+);
+
+CREATE TABLE IF NOT EXISTS cards (
+  id UUID PRIMARY KEY,
+  game_id UUID NOT NULL REFERENCES games(id),
+  player_key TEXT NOT NULL,
+  user_id UUID REFERENCES users(id),
+  is_bot BOOLEAN NOT NULL DEFAULT FALSE,
+  card_index INTEGER NOT NULL,
+  numbers JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (game_id, player_key, card_index)
+);
+
+CREATE TABLE IF NOT EXISTS claims (
+  id UUID PRIMARY KEY,
+  game_id UUID NOT NULL REFERENCES games(id),
+  player_key TEXT NOT NULL,
+  user_id UUID REFERENCES users(id),
+  card_id UUID,
+  claim_type TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS bonus_claims (
+  user_id UUID NOT NULL REFERENCES users(id),
+  claim_date TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  ledger_id UUID,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, claim_date)
+);
+
+CREATE TABLE IF NOT EXISTS referrals (
+  id UUID PRIMARY KEY,
+  referrer_id UUID NOT NULL REFERENCES users(id),
+  referee_id UUID UNIQUE NOT NULL REFERENCES users(id),
+  status TEXT NOT NULL DEFAULT 'pending',
+  rewarded_ledger_id UUID,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+  id UUID PRIMARY KEY,
+  admin_user_id UUID NOT NULL REFERENCES users(id),
+  action TEXT NOT NULL,
+  target_user_id UUID,
+  payload JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+INSERT INTO rooms (id, code, name, buy_in, card_price, min_players, max_players, max_cards_per_player, call_interval_ms, intermission_ms, line_share_bps, rake_bps, bot_fill, sort_order)
+VALUES
+  ('00000000-0000-4000-8000-000000000001', 'bronze', 'Bronze', 10, 10, 2, 30, 4, 5000, 30000, 3000, 0, 2, 1),
+  ('00000000-0000-4000-8000-000000000002', 'silver', 'Silver', 50, 50, 2, 30, 4, 5000, 30000, 3000, 0, 2, 2),
+  ('00000000-0000-4000-8000-000000000003', 'gold',   'Gold',   200, 200, 2, 30, 4, 5000, 40000, 3000, 0, 2, 3)
+ON CONFLICT (code) DO NOTHING;
+`;
+
+export const migrations: Migration[] = [{ id: "001_init", sql: INIT_SQL }];
+
+export async function migrate(db: Db): Promise<void> {
+  await db.query("CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+  const applied = new Set((await db.query<{ id: string }>("SELECT id FROM schema_migrations")).rows.map((r) => r.id));
+  for (const m of migrations) {
+    if (applied.has(m.id)) continue;
+    await db.transaction(async (tx) => {
+      await tx.query(m.sql);
+      await tx.query("INSERT INTO schema_migrations (id) VALUES ($1)", [m.id]);
+    });
+  }
+}
