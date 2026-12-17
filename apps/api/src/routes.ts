@@ -1,0 +1,221 @@
+import { Router, type NextFunction, type Request, type Response } from "express";
+import { z, type ZodType } from "zod";
+import type { AppConfig } from "./config";
+import type { Db } from "./db/types";
+import { AppError } from "./errors";
+import { validateInitData, signInitData } from "./auth/initData";
+import { verifySession, type SessionUser } from "./auth/jwt";
+import type { GameEngine } from "./game/engine";
+import { loginOrRegister } from "./services/users";
+import { claimDailyBonus } from "./services/bonus";
+import { getBalance, listLedger } from "./services/wallet";
+import { adminAdjustBalance } from "./services/admin";
+import { getLeaderboard, getUserHistory } from "./services/stats";
+
+function parse<T>(schema: ZodType<T>, data: unknown): T {
+  const result = schema.safeParse(data);
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    throw new AppError("VALIDATION", issue ? `${issue.path.join(".") || "body"}: ${issue.message}` : "Invalid request");
+  }
+  return result.data;
+}
+
+function rateLimiter(limit: number, windowMs: number) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  return (req: Request, _res: Response, next: NextFunction) => {
+    const key = req.ip ?? "unknown";
+    const now = Date.now();
+    const entry = hits.get(key);
+    if (!entry || entry.resetAt <= now) {
+      hits.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    entry.count += 1;
+    if (entry.count > limit) {
+      next(new AppError("RATE_LIMITED", "Too many requests, please slow down", 429));
+      return;
+    }
+    next();
+  };
+}
+
+export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): Router {
+  const router = Router();
+
+  const requireAuth = (req: Request, res: Response, next: NextFunction) => {
+    const header = req.headers.authorization ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+    const user = token ? verifySession(token, config.jwtSecret) : null;
+    if (!user) {
+      res.status(401).json({ error: { code: "UNAUTHORIZED", message: "Sign in required" } });
+      return;
+    }
+    res.locals.user = user;
+    next();
+  };
+
+  const getSessionUser = (res: Response): SessionUser => res.locals.user as SessionUser;
+
+  const authLimiter = rateLimiter(30, 60_000);
+  const actionLimiter = rateLimiter(120, 60_000);
+
+  // ------------------------------------------------------------------ health
+  router.get("/health", (_req, res) => {
+    res.json({ ok: true, uptime: process.uptime() });
+  });
+
+  // ------------------------------------------------------------------ config
+  router.get("/config", (_req, res) => {
+    res.json({
+      botUsername: config.botUsername ?? null,
+      startingGrant: config.startingGrant,
+      dailyBonus: config.dailyBonus,
+      referralBonus: config.referralBonus,
+    });
+  });
+
+  // -------------------------------------------------------------------- auth
+  const loginSchema = z.object({ initData: z.string().min(1) });
+
+  router.post("/auth/telegram", authLimiter, async (req, res) => {
+    const body = parse(loginSchema, req.body);
+    if (!config.botToken) throw new AppError("AUTH_NOT_CONFIGURED", "BOT_TOKEN is not configured on the server", 503);
+    const validated = validateInitData(body.initData, config.botToken, { maxAgeSeconds: config.initDataMaxAgeSeconds });
+    if (!validated) throw new AppError("INVALID_INITDATA", "Telegram launch data is invalid or expired", 401);
+    const result = await loginOrRegister(db, config, {
+      telegramId: validated.user.id,
+      firstName: validated.user.first_name,
+      lastName: validated.user.last_name ?? null,
+      username: validated.user.username ?? null,
+      language: validated.user.language_code ?? null,
+      startParam: validated.startParam ?? null,
+    });
+    res.json(result);
+  });
+
+  // Development-only shortcut so the Mini App can be tested in a normal browser.
+  const devLoginSchema = z.object({ id: z.number().int().positive().max(1_000_000).optional(), firstName: z.string().max(64).optional(), startParam: z.string().max(64).optional() });
+  router.post("/auth/dev", authLimiter, async (req, res) => {
+    if (!config.allowDevLogin) throw new AppError("NOT_FOUND", "Route not found", 404);
+    const body = parse(devLoginSchema, req.body ?? {});
+    const n = body.id ?? Math.floor(Date.now() % 100000) + 1;
+    const result = await loginOrRegister(db, config, {
+      telegramId: 900_000_000 + n,
+      firstName: body.firstName?.trim() || `Dev${n}`,
+      username: `dev${n}`,
+      language: "en",
+      startParam: body.startParam ?? null,
+    });
+    res.json(result);
+  });
+
+  // Helper for local development: produce a signed initData string when a bot
+  // token is configured in non-production environments.
+  router.post("/auth/dev/sign-initdata", authLimiter, (req, res) => {
+    if (config.env === "production") throw new AppError("NOT_FOUND", "Route not found", 404);
+    if (!config.botToken) throw new AppError("AUTH_NOT_CONFIGURED", "BOT_TOKEN is not configured on the server", 503);
+    const body = parse(z.object({ id: z.number().int().positive(), firstName: z.string().max(64).optional(), startParam: z.string().max(64).optional() }), req.body);
+    const initData = signInitData(
+      { id: body.id, first_name: body.firstName ?? "Tester", username: `tester${body.id}`, language_code: "en" },
+      config.botToken,
+      { startParam: body.startParam },
+    );
+    res.json({ initData });
+  });
+
+  // ---------------------------------------------------------------------- me
+  router.get("/me", requireAuth, async (_req, res) => {
+    const session = getSessionUser(res);
+    const user = await db.query<{
+      id: string; telegram_id: string | number; username: string | null; first_name: string; last_name: string | null;
+      language: string; role: string; referral_code: string; is_banned: boolean;
+    }>("SELECT id, telegram_id, username, first_name, last_name, language, role, referral_code, is_banned FROM users WHERE id = $1", [session.id]);
+    if (user.rows.length === 0) throw new AppError("UNAUTHORIZED", "Account no longer exists", 401);
+    const u = user.rows[0];
+    if (u.is_banned) throw new AppError("BANNED", "This account is banned", 403);
+    await db.query("UPDATE users SET last_seen_at = $1 WHERE id = $2", [new Date(), session.id]);
+    const balance = await getBalance(db, session.id);
+    res.json({
+      user: {
+        id: u.id,
+        telegramId: Number(u.telegram_id),
+        firstName: u.first_name,
+        lastName: u.last_name,
+        username: u.username,
+        language: u.language,
+        role: u.role,
+        referralCode: u.referral_code,
+      },
+      balance,
+    });
+  });
+
+  router.get("/wallet/ledger", requireAuth, actionLimiter, async (req, res) => {
+    const session = getSessionUser(res);
+    const limit = Number(req.query.limit ?? 50);
+    const entries = await listLedger(db, session.id, Number.isFinite(limit) ? limit : 50);
+    res.json({ entries });
+  });
+
+  router.post("/wallet/daily-bonus", requireAuth, actionLimiter, async (_req, res) => {
+    const session = getSessionUser(res);
+    const result = await claimDailyBonus(db, config, session.id);
+    res.json(result);
+  });
+
+  // ------------------------------------------------------------------- rooms
+  router.get("/rooms", async (_req, res) => {
+    res.json({ rooms: engine.listRooms() });
+  });
+
+  router.get("/leaderboard", async (req, res) => {
+    const limit = Number(req.query.limit ?? 20);
+    res.json({ rows: await getLeaderboard(db, Number.isFinite(limit) ? limit : 20) });
+  });
+
+  router.get("/me/history", requireAuth, async (req, res) => {
+    const session = getSessionUser(res);
+    const limit = Number(req.query.limit ?? 20);
+    res.json({ rows: await getUserHistory(db, session.id, Number.isFinite(limit) ? limit : 20) });
+  });
+
+  // ------------------------------------------------------------------- admin
+  const adjustSchema = z.object({
+    targetUserId: z.string().uuid().optional(),
+    targetTelegramId: z.number().int().positive().optional(),
+    amount: z.number().int().refine((v) => v !== 0, "Amount must be non-zero"),
+    reason: z.string().min(1).max(500),
+    idempotencyKey: z.string().min(1).max(128),
+  });
+
+  router.post("/admin/adjust", requireAuth, actionLimiter, async (req, res) => {
+    const session = getSessionUser(res);
+    const body = parse(adjustSchema, req.body);
+    const result = await adminAdjustBalance(db, session, body);
+    res.json(result);
+  });
+
+  router.get("/admin/audit", requireAuth, async (req, res) => {
+    const session = getSessionUser(res);
+    if (session.role !== "admin") throw new AppError("FORBIDDEN", "Admin access required", 403);
+    const limit = Math.min(Math.max(1, Number(req.query.limit ?? 50) || 50), 200);
+    const rows = await db.query<{ id: string; admin_user_id: string; action: string; target_user_id: string | null; payload: unknown; created_at: Date | string }>(
+      "SELECT id, admin_user_id, action, target_user_id, payload, created_at FROM admin_audit_logs ORDER BY created_at DESC LIMIT $1",
+      [limit],
+    );
+    res.json({
+      rows: rows.rows.map((r) => ({
+        id: r.id,
+        adminUserId: r.admin_user_id,
+        action: r.action,
+        targetUserId: r.target_user_id,
+        payload: r.payload,
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      })),
+    });
+  });
+
+  return router;
+}

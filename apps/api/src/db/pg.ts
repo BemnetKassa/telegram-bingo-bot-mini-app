@@ -19,6 +19,10 @@ export class PgDb implements Db {
     return { rows: res.rows as T[], rowCount: res.rowCount ?? 0 };
   }
 
+  async exec(sql: string): Promise<void> {
+    await this.pool.query(sql);
+  }
+
   async transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
     try {
@@ -27,6 +31,9 @@ export class PgDb implements Db {
         query: async <R>(text: string, params: readonly unknown[] = []): Promise<QueryResult<R>> => {
           const res = await client.query(text, params as unknown[]);
           return { rows: res.rows as R[], rowCount: res.rowCount ?? 0 };
+        },
+        exec: async (sql: string): Promise<void> => {
+          await client.query(sql);
         },
         transaction: (inner) => inner(tx),
         close: async () => undefined,

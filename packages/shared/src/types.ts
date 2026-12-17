@@ -158,11 +158,29 @@ export interface HistoryRow {
 
 export interface ClaimResult {
   gameId: string;
+  /** Player key (the user id for human players, "bot:N" for bots). */
+  playerKey: string;
   name: string;
   claimType: ClaimType;
   valid: boolean;
   reason?: string;
   payout?: number;
+}
+
+export interface QueueState {
+  roomId: string;
+  joined: boolean;
+  cardCount: number;
+  /** Coins that will be debited when the round locks. */
+  cost: number;
+}
+
+/** Public runtime configuration for the Mini App (no secrets). */
+export interface PublicConfig {
+  botUsername: string | null;
+  startingGrant: number;
+  dailyBonus: number;
+  referralBonus: number;
 }
 
 // Socket.IO event payload maps
@@ -176,6 +194,7 @@ export interface ClientToServerEvents {
 
 export interface ServerToClientEvents {
   "room:update": (payload: RoomSummary) => void;
+  "queue:state": (payload: QueueState) => void;
   "game:snapshot": (payload: GameSnapshot | null) => void;
   "number:called": (payload: { roomId: string; gameId: string; number: number; called: number[]; countdownMs: number }) => void;
   "game:started": (payload: { roomId: string; gameId: string }) => void;

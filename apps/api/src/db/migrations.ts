@@ -154,7 +154,7 @@ export async function migrate(db: Db): Promise<void> {
   for (const m of migrations) {
     if (applied.has(m.id)) continue;
     await db.transaction(async (tx) => {
-      await tx.query(m.sql);
+      await tx.exec(m.sql);
       await tx.query("INSERT INTO schema_migrations (id) VALUES ($1)", [m.id]);
     });
   }

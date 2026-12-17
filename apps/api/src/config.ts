@@ -24,6 +24,7 @@ const envSchema = z.object({
   REFERRAL_BONUS: z.coerce.number().int().nonnegative().default(100),
   CORS_ORIGIN: z.string().default("*"),
   BOT_TOKEN: optionalString,
+  BOT_USERNAME: optionalString,
   CALL_INTERVAL_MS: optionalPositiveInt,
   INTERMISSION_MS: optionalPositiveInt,
   DEV_LOGIN: z.enum(["true", "false"]).optional(),
@@ -43,6 +44,7 @@ export interface AppConfig {
   referralBonus: number;
   corsOrigin: string;
   botToken?: string;
+  botUsername?: string;
   callIntervalMs?: number;
   intermissionMs?: number;
   allowDevLogin: boolean;
@@ -72,6 +74,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     referralBonus: e.REFERRAL_BONUS,
     corsOrigin: e.CORS_ORIGIN,
     botToken: e.BOT_TOKEN,
+    botUsername: e.BOT_USERNAME,
     callIntervalMs: e.CALL_INTERVAL_MS,
     intermissionMs: e.INTERMISSION_MS,
     allowDevLogin: e.DEV_LOGIN ? e.DEV_LOGIN === "true" : e.NODE_ENV !== "production",
