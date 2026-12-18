@@ -1,7 +1,19 @@
-import { Markup, Telegraf } from "telegraf";
+import { Markup, Telegraf, type Context } from "telegraf";
 import type { BotConfig } from "./config";
 import { detectLang, messages, type BotLang, type BotMessages } from "./messages";
-import { fetchProfile, registerUser, saveLanguage, type BotProfile } from "./api";
+import {
+  BotApiError,
+  adminApprove,
+  adminListPending,
+  adminReject,
+  createPaymentRequest,
+  fetchProfile,
+  registerPhone,
+  registerUser,
+  saveLanguage,
+  type BotPaymentRequest,
+  type BotProfile,
+} from "./api";
 
 /**
  * Build the Mini App URL the bot opens. When a referral payload is present it
@@ -22,6 +34,21 @@ export function parseStartPayload(text: string | undefined): string | undefined 
   return /^[A-Za-z0-9_-]{1,64}$/.test(payload) ? payload : undefined;
 }
 
+/** Accepts 09xxxxxxxx, 9xxxxxxxx, 2519xxxxxxxx or +2519xxxxxxxx -> +2519xxxxxxxx. */
+export function normalizePhoneInput(raw: string): string | null {
+  const cleaned = (raw ?? "").replace(/[\s()\-.]/g, "");
+  const match = /^(?:\+?251|0)?(9\d{8})$/.exec(cleaned);
+  return match ? `+251${match[1]}` : null;
+}
+
+/** Parses a positive whole number of coins/Birr from user text. */
+export function parseWholeAmount(raw: string): number | null {
+  const cleaned = (raw ?? "").replace(/[,\s]/g, "");
+  if (!/^\d{1,7}$/.test(cleaned)) return null;
+  const n = Number(cleaned);
+  return Number.isInteger(n) && n > 0 && n <= 1_000_000 ? n : null;
+}
+
 function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -30,7 +57,46 @@ function webAppKeyboard(label: string, url: string) {
   return Markup.inlineKeyboard([[Markup.button.webApp(label, url)]]);
 }
 
-function languageKeyboard(m: BotMessages, telegramId: number, language: "en" | "am") {
+function menuKeyboard(m: BotMessages, opts: { withLanguage?: boolean; telegramId?: number } = {}) {
+  const b = m.btn;
+  const rows = [
+    [Markup.button.callback(b.play, "menu:play"), Markup.button.callback(b.register, "menu:register")],
+    [Markup.button.callback(b.balance, "menu:balance"), Markup.button.callback(b.deposit, "menu:deposit")],
+    [Markup.button.callback(b.withdraw, "menu:withdraw"), Markup.button.callback(b.invite, "menu:invite")],
+    [Markup.button.callback(b.instruction, "menu:instruction"), Markup.button.callback(b.support, "menu:contact")],
+  ];
+  if (opts.withLanguage && opts.telegramId) {
+    return Markup.inlineKeyboard([
+      ...rows,
+      [
+        Markup.button.callback(m.languageButtons.en, `lang:${opts.telegramId}:en`),
+        Markup.button.callback(m.languageButtons.am, `lang:${opts.telegramId}:am`),
+      ],
+    ]);
+  }
+  return Markup.inlineKeyboard(rows);
+}
+
+function backToMenuKeyboard(m: BotMessages) {
+  return Markup.inlineKeyboard([[Markup.button.callback(m.btn.home, "menu:home")]]);
+}
+
+function registerOnlyKeyboard(m: BotMessages) {
+  return Markup.inlineKeyboard([[Markup.button.callback(m.registerButton, "menu:register")]]);
+}
+
+/**
+ * Telegram only allows `request_contact` buttons in reply keyboards, not inline
+ * keyboards, so the phone prompt uses a one-time reply keyboard. Players can
+ * still simply type their number instead of tapping the button.
+ */
+function registerAskKeyboard(m: BotMessages) {
+  return Markup.keyboard([[Markup.button.contactRequest(m.shareContactButton)]])
+    .oneTime()
+    .resize();
+}
+
+function languageKeyboard(m: BotMessages, telegramId: number) {
   return Markup.inlineKeyboard([
     [
       Markup.button.callback(m.languageButtons.en, `lang:${telegramId}:en`),
@@ -50,7 +116,10 @@ function formatDay(iso: string): string {
 }
 
 export function formatWallet(m: BotMessages, profile: BotProfile): string {
-  const lines: string[] = [m.walletTitle, "", m.balanceLabel(profile.balance ?? 0), "", m.recentLabel];
+  const lines: string[] = [m.walletTitle, "", m.balanceLabel(profile.balance ?? 0), ""];
+  if (profile.phone) lines.push(m.phoneLine(profile.phone));
+  lines.push(m.gamesLine(profile.gamesPlayed ?? 0, profile.minGamesForWithdraw ?? 10));
+  lines.push("", m.recentLabel);
   const entries = profile.entries ?? [];
   if (entries.length === 0) {
     lines.push(m.noActivity);
@@ -65,17 +134,126 @@ export function formatWallet(m: BotMessages, profile: BotProfile): string {
   return lines.join("\n");
 }
 
+export function formatAdminPending(m: BotMessages, requests: BotPaymentRequest[]): string {
+  const lines: string[] = [m.adminPendingTitle, ""];
+  requests.forEach((r, i) => {
+    lines.push(
+      m.adminPendingLine(
+        i + 1,
+        m.kindLabels[r.kind],
+        r.amount,
+        m.methodLabels[r.method] ?? r.method,
+        r.firstName ?? "Player",
+        r.phone,
+        r.id.slice(0, 8),
+      ),
+    );
+    lines.push("");
+  });
+  lines.push(m.adminUsage);
+  return lines.join("\n");
+}
+
+const PENDING_TTL_MS = 15 * 60 * 1000;
 const SUPPORT_PENDING_TTL_MS = 30 * 60 * 1000;
+
+type PendingAction =
+  | { kind: "register"; at: number }
+  | { kind: "deposit_amount"; method: "telebirr" | "cbebirr"; at: number }
+  | { kind: "withdraw_amount"; at: number };
+
+function isFresh(at: number, ttl = PENDING_TTL_MS): boolean {
+  return Date.now() - at < ttl;
+}
 
 export function createBot(config: BotConfig): Telegraf {
   const bot = new Telegraf(config.botToken);
+  const pending = new Map<number, PendingAction>();
   // Telegram user id -> timestamp when they were asked for a support message.
   const pendingSupport = new Map<number, number>();
 
   const menuUrl = buildMiniAppUrl(config.miniAppUrl);
 
+  const profileFor = async (telegramId: number): Promise<BotProfile | null> => {
+    try {
+      return await fetchProfile(config, telegramId);
+    } catch (err) {
+      console.warn("[bot] profile lookup failed", err);
+      return null;
+    }
+  };
+
+  const langFor = (profile: BotProfile | null, ctx: Context): BotLang =>
+    profile?.language ?? detectLang(ctx.from?.language_code);
+
+  const replyError = async (ctx: Context, m: BotMessages, err: unknown): Promise<void> => {
+    if (err instanceof BotApiError) {
+      if (err.code === "FORBIDDEN") {
+        await ctx.reply(m.adminOnly);
+        return;
+      }
+      await ctx.reply(err.message);
+      return;
+    }
+    console.warn("[bot] action failed", err);
+    await ctx.reply(m.inviteUnavailable);
+  };
+
+  const sendMenu = async (
+    ctx: Context,
+    m: BotMessages,
+    opts: { withLanguage?: boolean; telegramId?: number } = {},
+  ): Promise<void> => {
+    await ctx.reply(m.start, {
+      parse_mode: "HTML",
+      ...menuKeyboard(m, opts),
+      link_preview_options: { is_disabled: true },
+    });
+  };
+
+  /** Confirms phone registration, clears the one-time contact keyboard and restores the inline menu. */
+  const confirmRegistered = async (ctx: Context, m: BotMessages, phone: string): Promise<void> => {
+    await ctx.reply(m.registerDone(phone), { parse_mode: "HTML", ...Markup.removeKeyboard() });
+    await ctx.reply(m.menuHint, {
+      parse_mode: "HTML",
+      ...menuKeyboard(m),
+      link_preview_options: { is_disabled: true },
+    });
+  };
+
+  const showWelcome = async (ctx: Context, m: BotMessages, telegramId?: number): Promise<void> => {
+    try {
+      await ctx.editMessageText(m.start, {
+        parse_mode: "HTML",
+        ...menuKeyboard(m, telegramId ? { withLanguage: true, telegramId } : {}),
+        link_preview_options: { is_disabled: true },
+      });
+    } catch {
+      await sendMenu(ctx, m, telegramId ? { withLanguage: true, telegramId } : {});
+    }
+  };
+
+  const notifyAdminNewRequest = async (request: BotPaymentRequest, profile: BotProfile, m: BotMessages): Promise<void> => {
+    if (!config.supportChatId) return;
+    const text = m.newRequestAdmin(
+      m.kindLabels[request.kind],
+      request.amount,
+      m.methodLabels[request.method] ?? request.method,
+      profile.firstName ?? "Player",
+      request.phone,
+      request.id.slice(0, 8),
+    );
+    try {
+      await bot.telegram.sendMessage(config.supportChatId, text, { parse_mode: "HTML" });
+    } catch (err) {
+      console.warn("[bot] could not notify admin chat", err);
+    }
+  };
+
+  // ------------------------------------------------------------------ /start
   bot.start(async (ctx) => {
     const from = ctx.from;
+    if (from) console.log(`[bot] /start from ${from.id} (@${from.username ?? "no-username"})`);
     const payload = parseStartPayload(ctx.message?.text);
     const referral = payload?.toLowerCase().startsWith("ref_") ? payload : undefined;
     let lang: BotLang = detectLang(from?.language_code);
@@ -99,23 +277,11 @@ export function createBot(config: BotConfig): Telegraf {
     }
 
     const m = messages[lang];
-    const url = buildMiniAppUrl(config.miniAppUrl, referral);
-    await ctx.reply(m.start, {
-      parse_mode: "HTML",
-      ...webAppKeyboard(m.playButton, url),
-      link_preview_options: { is_disabled: true },
-    });
-
-    // First-time players can pick their bot language right away; the choice is
-    // stored on the user row and reused by /wallet, /help and /language.
-    if (created && from) {
-      await ctx.reply(m.languageTitle, {
-        parse_mode: "HTML",
-        ...languageKeyboard(m, from.id, lang),
-      });
-    }
+    pending.delete(from?.id ?? 0);
+    await sendMenu(ctx, m, from ? { withLanguage: created, telegramId: from.id } : {});
   });
 
+  // -------------------------------------------------------- language switch
   bot.action(/^lang:(\d+):(en|am)$/, async (ctx) => {
     const targetLang = ctx.match[2] as BotLang;
     const telegramId = Number(ctx.match[1]);
@@ -127,58 +293,233 @@ export function createBot(config: BotConfig): Telegraf {
     try {
       await saveLanguage(config, telegramId, targetLang);
       await ctx.answerCbQuery(m.languageSaved[targetLang]);
-      await ctx.editMessageText(m.languageSaved[targetLang], { parse_mode: "HTML" });
+      await showWelcome(ctx, m, telegramId);
     } catch (err) {
       console.warn("[bot] language switch failed", err);
       await ctx.answerCbQuery(m.inviteUnavailable);
     }
   });
 
+  // ------------------------------------------------------------ menu: home
+  bot.action("menu:home", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    await ctx.answerCbQuery();
+    pending.delete(from.id);
+    const profile = await profileFor(from.id);
+    await showWelcome(ctx, messages[langFor(profile, ctx)], from.id);
+  });
+
+  // ------------------------------------------------------------ menu: play
+  bot.action("menu:play", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    await ctx.answerCbQuery();
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    if (!profile?.found) {
+      await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
+      return;
+    }
+    if (!profile.registered) {
+      await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
+      return;
+    }
+    await ctx.reply(m.playTitle, {
+      parse_mode: "HTML",
+      ...webAppKeyboard(m.playButton, menuUrl),
+      link_preview_options: { is_disabled: true },
+    });
+  });
+
+  // -------------------------------------------------------- menu: register
+  bot.action("menu:register", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    await ctx.answerCbQuery();
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    if (profile?.phone) {
+      await ctx.reply(m.registerAlready(profile.phone), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+      return;
+    }
+    pending.set(from.id, { kind: "register", at: Date.now() });
+    await ctx.reply(m.registerAsk, { parse_mode: "HTML", ...registerAskKeyboard(m) });
+  });
+
+  // -------------------------------------------------------- menu: balance
+  bot.action("menu:balance", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    await ctx.answerCbQuery();
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    if (!profile?.found) {
+      await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
+      return;
+    }
+    await ctx.reply(formatWallet(m, profile), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+  });
+
+  // -------------------------------------------------------- menu: deposit
+  bot.action("menu:deposit", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    await ctx.answerCbQuery();
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    if (!profile?.found || !profile.registered) {
+      await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
+      return;
+    }
+    await ctx.reply(m.depositTitle, {
+      parse_mode: "HTML",
+      ...Markup.inlineKeyboard([
+        [Markup.button.callback(m.methodLabels.telebirr, "deposit:telebirr"), Markup.button.callback(m.methodLabels.cbebirr, "deposit:cbebirr")],
+      ]),
+      link_preview_options: { is_disabled: true },
+    });
+  });
+
+  bot.action(/^deposit:(telebirr|cbebirr)$/, async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    const method = ctx.match[1] as "telebirr" | "cbebirr";
+    await ctx.answerCbQuery();
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    if (!profile?.found || !profile.registered) {
+      await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
+      return;
+    }
+    const account = method === "telebirr" ? config.telebirrNumber : config.cbebirrNumber;
+    const methodLabel = m.methodLabels[method];
+    if (!account) {
+      await ctx.reply(m.depositNoAccount(methodLabel), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+      return;
+    }
+    pending.set(from.id, { kind: "deposit_amount", method, at: Date.now() });
+    await ctx.reply(m.depositAccount(methodLabel, account), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+  });
+
+  // ------------------------------------------------------- menu: withdraw
+  bot.action("menu:withdraw", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    await ctx.answerCbQuery();
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    if (!profile?.found || !profile.registered) {
+      await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
+      return;
+    }
+    const played = profile.gamesPlayed ?? 0;
+    const min = profile.minGamesForWithdraw ?? 10;
+    if (played < min) {
+      await ctx.reply(m.withdrawLocked(played, min), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+      return;
+    }
+    pending.set(from.id, { kind: "withdraw_amount", at: Date.now() });
+    await ctx.reply(m.withdrawAskAmount(profile.balance ?? 0), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+  });
+
+  // --------------------------------------------------------- menu: invite
+  bot.action("menu:invite", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    await ctx.answerCbQuery();
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    if (!profile?.found) {
+      await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
+      return;
+    }
+    const code = profile.referralCode ?? "";
+    const username = config.botUsername ?? bot.botInfo?.username;
+    const referralPayload = `ref_${code}`;
+    const link = username ? `https://t.me/${username}?start=${referralPayload}` : referralPayload;
+    await ctx.reply(m.invite(code, link), {
+      parse_mode: "HTML",
+      ...webAppKeyboard(m.playButton, buildMiniAppUrl(config.miniAppUrl, referralPayload)),
+      link_preview_options: { is_disabled: true },
+    });
+  });
+
+  // ----------------------------------------------------- menu: instruction
+  bot.action("menu:instruction", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    await ctx.answerCbQuery();
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    await ctx.reply(m.instruction, {
+      parse_mode: "HTML",
+      ...backToMenuKeyboard(m),
+      link_preview_options: { is_disabled: true },
+    });
+  });
+
+  // -------------------------------------------------------- menu: contact
+  bot.action("menu:contact", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    await ctx.answerCbQuery();
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    const admin = config.adminUsername || config.supportContact?.replace(/^@/, "") || undefined;
+    if (!admin) {
+      await ctx.reply(m.contactMissing, { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+      return;
+    }
+    await ctx.reply(`${m.contactTitle}\n\n${m.contactLine(admin)}`, {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
+  });
+
+  // ---------------------------------------------------------------- commands
   bot.help(async (ctx) => {
-    const lang = detectLang(ctx.from?.language_code);
-    const m = messages[lang];
-    await ctx.reply(m.help, { parse_mode: "HTML", ...webAppKeyboard(m.playButton, menuUrl) });
+    const from = ctx.from;
+    const profile = from ? await profileFor(from.id) : null;
+    const m = messages[langFor(profile, ctx)];
+    await ctx.reply(m.instruction, {
+      parse_mode: "HTML",
+      ...webAppKeyboard(m.playButton, menuUrl),
+      link_preview_options: { is_disabled: true },
+    });
   });
 
   bot.command("wallet", async (ctx) => {
     const from = ctx.from;
     if (!from) return;
-    const fallback = messages[detectLang(from.language_code)];
+    const m0 = messages[detectLang(from.language_code)];
     try {
       const profile = await fetchProfile(config, from.id);
       if (!profile.found) {
-        await ctx.reply(fallback.start, {
-          parse_mode: "HTML",
-          ...webAppKeyboard(fallback.playButton, menuUrl),
-          link_preview_options: { is_disabled: true },
-        });
+        await ctx.reply(m0.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m0) });
         return;
       }
       const m = messages[profile.language ?? detectLang(from.language_code)];
-      await ctx.reply(formatWallet(m, profile), {
-        parse_mode: "HTML",
-        ...webAppKeyboard(m.playButton, menuUrl),
-      });
+      await ctx.reply(formatWallet(m, profile), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
     } catch (err) {
       console.warn("[bot] /wallet failed", err);
-      await ctx.reply(fallback.inviteUnavailable);
+      await ctx.reply(m0.inviteUnavailable);
     }
   });
 
   bot.command("language", async (ctx) => {
     const from = ctx.from;
     if (!from) return;
-    const m = messages[detectLang(from.language_code)];
-    await ctx.reply(m.languageTitle, {
-      parse_mode: "HTML",
-      ...languageKeyboard(m, from.id, detectLang(from.language_code) === "am" ? "am" : "en"),
-    });
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    await ctx.reply(m.languageTitle, { parse_mode: "HTML", ...languageKeyboard(m, from.id) });
   });
 
   bot.command("support", async (ctx) => {
     const from = ctx.from;
     if (!from) return;
-    const m = messages[detectLang(from.language_code)];
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
     if (!config.supportChatId) {
       await ctx.reply(m.supportFallback(config.supportContact ?? null), {
         parse_mode: "HTML",
@@ -191,29 +532,15 @@ export function createBot(config: BotConfig): Telegraf {
   });
 
   bot.command("invite", async (ctx) => {
-    const lang = detectLang(ctx.from?.language_code);
-    const m = messages[lang];
-    const chatType = ctx.chat?.type;
-    if (chatType !== "private" || !ctx.from) {
-      // Deep-link payloads only work for users who start the bot privately.
-      await ctx.reply(m.fallback);
+    const from = ctx.from;
+    if (!from) return;
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    if (!profile?.found) {
+      await ctx.reply(m.inviteNotRegistered, { parse_mode: "HTML", ...webAppKeyboard(m.playButton, menuUrl) });
       return;
     }
-    let code: string | null = null;
-    try {
-      const profile = await fetchProfile(config, ctx.from.id);
-      code = profile.found ? (profile.referralCode ?? null) : null;
-    } catch (err) {
-      console.warn("[bot] /invite lookup failed", err);
-    }
-    const baseUrl = buildMiniAppUrl(config.miniAppUrl);
-    if (!code) {
-      await ctx.reply(m.inviteNotRegistered, {
-        parse_mode: "HTML",
-        ...webAppKeyboard(m.playButton, baseUrl),
-      });
-      return;
-    }
+    const code = profile.referralCode ?? "";
     const username = config.botUsername ?? bot.botInfo?.username;
     const referralPayload = `ref_${code}`;
     const link = username ? `https://t.me/${username}?start=${referralPayload}` : referralPayload;
@@ -224,18 +551,113 @@ export function createBot(config: BotConfig): Telegraf {
     });
   });
 
-  // Remaining private text: either a pending support message or a short hint.
+  // ---------------------------------------------------------- admin commands
+  bot.command("pending", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    const m = messages[detectLang(from.language_code)];
+    try {
+      const res = await adminListPending(config, from.id);
+      if (res.requests.length === 0) {
+        await ctx.reply(m.adminNoPending);
+        return;
+      }
+      await ctx.reply(formatAdminPending(m, res.requests), { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+    } catch (err) {
+      await replyError(ctx, m, err);
+    }
+  });
+
+  bot.command("approve", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    const m = messages[detectLang(from.language_code)];
+    const arg = (ctx.message?.text ?? "").trim().split(/\s+/)[1];
+    if (!arg) {
+      await ctx.reply(m.adminUsage, { parse_mode: "HTML" });
+      return;
+    }
+    try {
+      const res = await adminApprove(config, from.id, arg);
+      const kindLabel = m.kindLabels[res.request.kind];
+      await ctx.reply(m.adminApproved(kindLabel, res.request.amount, res.firstName, res.balance), { parse_mode: "HTML" });
+      const um = messages[res.language ?? "en"];
+      const notification =
+        res.request.kind === "deposit" ? um.notifyDepositApproved(res.request.amount) : um.notifyWithdrawApproved(res.request.amount);
+      if (res.telegramId) {
+        await bot.telegram.sendMessage(res.telegramId, notification, { parse_mode: "HTML" }).catch(() => undefined);
+      }
+    } catch (err) {
+      await replyError(ctx, m, err);
+    }
+  });
+
+  bot.command("reject", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    const m = messages[detectLang(from.language_code)];
+    const parts = (ctx.message?.text ?? "").trim().split(/\s+/);
+    const arg = parts[1];
+    if (!arg) {
+      await ctx.reply(m.adminUsage, { parse_mode: "HTML" });
+      return;
+    }
+    const reason = parts.slice(2).join(" ") || undefined;
+    try {
+      const res = await adminReject(config, from.id, arg, reason);
+      const kindLabel = m.kindLabels[res.request.kind];
+      await ctx.reply(m.adminRejected(kindLabel, res.request.amount, res.firstName), { parse_mode: "HTML" });
+      const um = messages[res.language ?? "en"];
+      const notification =
+        res.request.kind === "deposit"
+          ? um.notifyDepositRejected(res.request.note)
+          : um.notifyWithdrawRejected(res.request.note);
+      if (res.telegramId) {
+        await bot.telegram.sendMessage(res.telegramId, notification, { parse_mode: "HTML" }).catch(() => undefined);
+      }
+    } catch (err) {
+      await replyError(ctx, m, err);
+    }
+  });
+
+  // ------------------------------------------------- shared contact button
+  bot.on("contact", async (ctx) => {
+    const from = ctx.from;
+    const contact = ctx.message?.contact;
+    if (!from || !contact) return;
+    const m = messages[detectLang(from.language_code)];
+    const waiting = pending.get(from.id);
+    if (!waiting || waiting.kind !== "register" || !isFresh(waiting.at)) return;
+    if (contact.user_id !== from.id) {
+      await ctx.reply(m.registerInvalid);
+      return;
+    }
+    const phone = normalizePhoneInput(contact.phone_number);
+    if (!phone) {
+      await ctx.reply(m.registerInvalid);
+      return;
+    }
+    pending.delete(from.id);
+    try {
+      await registerPhone(config, from.id, phone);
+      await confirmRegistered(ctx, m, phone);
+    } catch (err) {
+      await replyError(ctx, m, err);
+    }
+  });
+
+  // --------------------------------------------- pending inputs & fallback
   bot.on("text", async (ctx) => {
     const chatType = ctx.chat?.type;
     if (chatType !== "private") return;
     const from = ctx.from;
     if (!from) return;
-    const m = messages[detectLang(from.language_code)];
     const text = ctx.message?.text ?? "";
-    const requestedAt = pendingSupport.get(from.id);
-    const pending = requestedAt !== undefined && Date.now() - requestedAt < SUPPORT_PENDING_TTL_MS;
+    const m = messages[detectLang(from.language_code)];
 
-    if (pending && !text.startsWith("/")) {
+    // Pending /support message.
+    const supportAt = pendingSupport.get(from.id);
+    if (supportAt !== undefined && isFresh(supportAt, SUPPORT_PENDING_TTL_MS) && !text.startsWith("/")) {
       pendingSupport.delete(from.id);
       if (!config.supportChatId) {
         await ctx.reply(m.supportFallback(config.supportContact ?? null), { parse_mode: "HTML" });
@@ -244,7 +666,7 @@ export function createBot(config: BotConfig): Telegraf {
       try {
         const name = [from.first_name, from.last_name].filter(Boolean).join(" ");
         const who = `${name} (@${from.username ?? "no-username"}) · id ${from.id}`;
-        await ctx.telegram.sendMessage(
+        await bot.telegram.sendMessage(
           config.supportChatId,
           `🛟 <b>Support request</b>\nFrom: ${escapeHtml(who)}\n\n${escapeHtml(text)}`,
           { parse_mode: "HTML" },
@@ -257,9 +679,103 @@ export function createBot(config: BotConfig): Telegraf {
       return;
     }
 
+    const action = pending.get(from.id);
+    if (action && isFresh(action.at)) {
+      if (action.kind === "register") {
+        const phone = normalizePhoneInput(text);
+        if (!phone) {
+          await ctx.reply(m.registerInvalid);
+          return;
+        }
+        pending.delete(from.id);
+        try {
+          await registerPhone(config, from.id, phone);
+          await confirmRegistered(ctx, m, phone);
+        } catch (err) {
+          if (err instanceof BotApiError && err.code === "PHONE_TAKEN") {
+            await ctx.reply(m.registerTaken);
+            return;
+          }
+          await replyError(ctx, m, err);
+        }
+        return;
+      }
+
+      if (action.kind === "deposit_amount") {
+        const amount = parseWholeAmount(text);
+        if (amount === null) {
+          await ctx.reply(m.amountInvalid);
+          return;
+        }
+        pending.delete(from.id);
+        try {
+          const profile = await fetchProfile(config, from.id);
+          const created = await createPaymentRequest(config, {
+            telegramId: from.id,
+            kind: "deposit",
+            method: action.method,
+            amount,
+          });
+          const userLang = profile.language ?? "en";
+          const userMessages = messages[userLang];
+          await ctx.reply(userMessages.depositCreated(amount, userMessages.methodLabels[action.method]), {
+            parse_mode: "HTML",
+            ...backToMenuKeyboard(userMessages),
+          });
+          if (profile.found) await notifyAdminNewRequest(created.request, profile, m);
+        } catch (err) {
+          await replyError(ctx, m, err);
+        }
+        return;
+      }
+
+      if (action.kind === "withdraw_amount") {
+        const amount = parseWholeAmount(text);
+        if (amount === null) {
+          await ctx.reply(m.amountInvalid);
+          return;
+        }
+        pending.delete(from.id);
+        try {
+          const profile = await fetchProfile(config, from.id);
+          const created = await createPaymentRequest(config, {
+            telegramId: from.id,
+            kind: "withdrawal",
+            method: "manual",
+            amount,
+          });
+          const userLang = profile.language ?? "en";
+          const userMessages = messages[userLang];
+          await ctx.reply(userMessages.withdrawCreated(amount, created.request.phone), {
+            parse_mode: "HTML",
+            ...backToMenuKeyboard(userMessages),
+          });
+          if (profile.found) await notifyAdminNewRequest(created.request, profile, m);
+        } catch (err) {
+          if (err instanceof BotApiError) {
+            if (err.code === "INSUFFICIENT_FUNDS") {
+              await ctx.reply(m.withdrawNotEnough);
+              return;
+            }
+            if (err.code === "WITHDRAW_LOCKED") {
+              const profile = await profileFor(from.id);
+              await ctx.reply(
+                m.withdrawLocked(profile?.gamesPlayed ?? 0, profile?.minGamesForWithdraw ?? 10),
+                { parse_mode: "HTML" },
+              );
+              return;
+            }
+          }
+          await replyError(ctx, m, err);
+        }
+        return;
+      }
+    }
+
     await ctx.reply(m.fallback, {
       parse_mode: "HTML",
-      ...webAppKeyboard(m.playButton, menuUrl),
+      ...menuKeyboard(m),
+      link_preview_options: { is_disabled: true },
     });
   });
 

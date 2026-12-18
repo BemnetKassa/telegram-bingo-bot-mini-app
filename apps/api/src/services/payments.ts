@@ -57,7 +57,7 @@ export async function countFinishedGames(db: Db, userId: string): Promise<number
 }
 
 export type PaymentKind = "deposit" | "withdrawal";
-export type PaymentMethod = "telebirr" | "cbebirr";
+export type PaymentMethod = "telebirr" | "cbebirr" | "manual";
 export type PaymentStatus = "pending" | "approved" | "rejected";
 
 export interface PaymentRequestRow {

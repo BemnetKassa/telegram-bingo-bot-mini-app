@@ -19,6 +19,8 @@ export interface BotRegisterResult {
 export interface BotProfile {
   found: boolean;
   telegramId: number;
+  firstName?: string;
+  username?: string | null;
   balance?: number;
   language?: "en" | "am";
   referralCode?: string;
@@ -35,7 +37,7 @@ export interface BotProfile {
 export interface BotPaymentRequest {
   id: string;
   kind: "deposit" | "withdrawal";
-  method: "telebirr" | "cbebirr";
+  method: "telebirr" | "cbebirr" | "manual";
   phone: string;
   amount: number;
   reference: string | null;
@@ -119,7 +121,7 @@ export function registerPhone(config: BotConfig, telegramId: number, phone: stri
 export interface PaymentRequestParams {
   telegramId: number;
   kind: "deposit" | "withdrawal";
-  method: "telebirr" | "cbebirr";
+  method: "telebirr" | "cbebirr" | "manual";
   amount: number;
   phone?: string;
   reference?: string;
@@ -141,7 +143,7 @@ export function adminApprove(
   config: BotConfig,
   telegramId: number,
   requestId: string,
-): Promise<{ request: BotPaymentRequest; balance: number; telegramId: number; firstName: string }> {
+): Promise<{ request: BotPaymentRequest; balance: number; telegramId: number; firstName: string; language: "en" | "am" }> {
   return call(config, "/api/bot/admin/payments/approve", { method: "POST", body: { telegramId, requestId } });
 }
 
@@ -150,6 +152,6 @@ export function adminReject(
   telegramId: number,
   requestId: string,
   reason?: string,
-): Promise<{ request: BotPaymentRequest; telegramId: number; firstName: string }> {
+): Promise<{ request: BotPaymentRequest; telegramId: number; firstName: string; language: "en" | "am" }> {
   return call(config, "/api/bot/admin/payments/reject", { method: "POST", body: { telegramId, requestId, reason } });
 }

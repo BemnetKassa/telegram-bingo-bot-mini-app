@@ -256,8 +256,11 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
   router.get("/bot/profile", authLimiter, requireBotToken, async (req, res) => {
     const telegramId = Number(req.query.telegramId);
     if (!Number.isInteger(telegramId) || telegramId <= 0) throw new AppError("VALIDATION", "telegramId is required");
-    const user = await db.query<{ id: string; language: string; referral_code: string; is_banned: boolean; phone: string | null; role: string }>(
-      "SELECT id, language, referral_code, is_banned, phone, role FROM users WHERE telegram_id = $1",
+    const user = await db.query<{
+      id: string; language: string; referral_code: string; is_banned: boolean;
+      phone: string | null; role: string; first_name: string; username: string | null;
+    }>(
+      "SELECT id, language, referral_code, is_banned, phone, role, first_name, username FROM users WHERE telegram_id = $1",
       [telegramId],
     );
     if (user.rows.length === 0) {
@@ -271,6 +274,8 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
     res.json({
       found: true,
       telegramId,
+      firstName: u.first_name,
+      username: u.username,
       balance,
       language: u.language,
       referralCode: u.referral_code,
@@ -305,7 +310,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
   const paymentRequestSchema = z.object({
     telegramId: z.number().int().positive(),
     kind: z.enum(["deposit", "withdrawal"]),
-    method: z.enum(["telebirr", "cbebirr"]),
+    method: z.enum(["telebirr", "cbebirr", "manual"]),
     amount: z.number().int().positive(),
     phone: z.string().max(20).optional(),
     reference: z.string().max(120).optional(),
@@ -359,6 +364,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
   router.post("/bot/admin/payments/approve", actionLimiter, requireBotToken, async (req, res) => {
     const body = parse(z.object({ telegramId: z.number().int().positive(), requestId: z.string().min(4).max(36) }), req.body);
     const adminUserId = await requireAdminTelegramId(body.telegramId);
+    if (!adminUserId) throw new AppError("FORBIDDEN", "Admin account is not initialized yet (open the bot with /start first)", 403);
     const row = await findPaymentRequestByPrefix(db, body.requestId);
     if (!row) throw new AppError("NOT_FOUND", "Pending request not found (or id is ambiguous)", 404);
     const reviewed = await approvePaymentRequest(db, row.id, adminUserId);
@@ -367,11 +373,16 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
        VALUES ($1, $2, 'payment_approve', $3, $4, $5)`,
       [randomUUID(), adminUserId, row.user_id, JSON.stringify({ requestId: row.id, kind: row.kind, amount: row.amount }), new Date()],
     );
-    const info = await db.query<{ telegram_id: string | number; first_name: string }>(
-      "SELECT telegram_id, first_name FROM users WHERE id = $1",
+    const info = await db.query<{ telegram_id: string | number; first_name: string; language: string }>(
+      "SELECT telegram_id, first_name, language FROM users WHERE id = $1",
       [row.user_id],
     );
-    res.json({ ...reviewed, telegramId: Number(info.rows[0]?.telegram_id ?? 0), firstName: info.rows[0]?.first_name ?? "Player" });
+    res.json({
+      ...reviewed,
+      telegramId: Number(info.rows[0]?.telegram_id ?? 0),
+      firstName: info.rows[0]?.first_name ?? "Player",
+      language: info.rows[0]?.language ?? "en",
+    });
   });
 
   router.post("/bot/admin/payments/reject", actionLimiter, requireBotToken, async (req, res) => {
@@ -380,6 +391,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
       req.body,
     );
     const adminUserId = await requireAdminTelegramId(body.telegramId);
+    if (!adminUserId) throw new AppError("FORBIDDEN", "Admin account is not initialized yet (open the bot with /start first)", 403);
     const row = await findPaymentRequestByPrefix(db, body.requestId);
     if (!row) throw new AppError("NOT_FOUND", "Pending request not found (or id is ambiguous)", 404);
     const reviewed = await rejectPaymentRequest(db, row.id, adminUserId, body.reason ?? null);
@@ -388,11 +400,16 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
        VALUES ($1, $2, 'payment_reject', $3, $4, $5)`,
       [randomUUID(), adminUserId, row.user_id, JSON.stringify({ requestId: row.id, kind: row.kind, amount: row.amount, reason: body.reason ?? null }), new Date()],
     );
-    const info = await db.query<{ telegram_id: string | number; first_name: string }>(
-      "SELECT telegram_id, first_name FROM users WHERE id = $1",
+    const info = await db.query<{ telegram_id: string | number; first_name: string; language: string }>(
+      "SELECT telegram_id, first_name, language FROM users WHERE id = $1",
       [row.user_id],
     );
-    res.json({ request: reviewed, telegramId: Number(info.rows[0]?.telegram_id ?? 0), firstName: info.rows[0]?.first_name ?? "Player" });
+    res.json({
+      request: reviewed,
+      telegramId: Number(info.rows[0]?.telegram_id ?? 0),
+      firstName: info.rows[0]?.first_name ?? "Player",
+      language: info.rows[0]?.language ?? "en",
+    });
   });
 
   router.post("/bot/language", authLimiter, requireBotToken, async (req, res) => {
