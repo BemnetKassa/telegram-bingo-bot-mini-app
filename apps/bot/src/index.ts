@@ -1,7 +1,13 @@
-import "dotenv/config";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { config as loadDotenv } from "dotenv";
 import { createBot } from "./bot";
 import { loadBotConfig } from "./config";
 import { messages } from "./messages";
+
+// Load the repo-root .env regardless of the workspace the process starts in.
+const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+loadDotenv({ path: resolve(rootDir, ".env"), quiet: true });
 
 async function main(): Promise<void> {
   const config = loadBotConfig(process.env);
@@ -14,14 +20,32 @@ async function main(): Promise<void> {
       await bot.telegram.setMyCommands(
         [
           { command: "start", description: c.start },
-          { command: "help", description: c.help },
+          { command: "wallet", description: c.wallet },
           { command: "invite", description: c.invite },
+          { command: "language", description: c.language },
+          { command: "support", description: c.support },
+          { command: "help", description: c.help },
         ],
         { scope: { type: "all_private_chats" }, language_code: lang },
       );
     }
   } catch (err) {
     console.warn("[bot] could not set command menu", err);
+  }
+
+  // Open the Mini App straight from the chat menu button (needs HTTPS).
+  if (config.miniAppUrl.startsWith("https://")) {
+    try {
+      await bot.telegram.setChatMenuButton({
+        menuButton: {
+          type: "web_app",
+          text: messages.en.playButton.slice(0, 64),
+          web_app: { url: config.miniAppUrl },
+        },
+      });
+    } catch (err) {
+      console.warn("[bot] could not set the chat menu button", err);
+    }
   }
 
   let stopping = false;

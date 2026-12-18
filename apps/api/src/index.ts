@@ -1,4 +1,11 @@
-import "dotenv/config";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { config as loadDotenv } from "dotenv";
+
+// Load the repo-root .env regardless of the workspace the process starts in.
+const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+loadDotenv({ path: resolve(rootDir, ".env"), quiet: true });
+
 import { loadConfig } from "./config";
 import { createApp } from "./app";
 

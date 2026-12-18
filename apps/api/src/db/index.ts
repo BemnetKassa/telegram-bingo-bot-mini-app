@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import type { AppConfig } from "../config";
 import { PgDb } from "./pg";
 import { PGliteDb } from "./pglite";
@@ -18,6 +19,8 @@ export async function createDb(config: AppConfig, opts: { memory?: boolean } = {
     return new PGliteDb();
   }
   const dir = config.pgliteDataDir ?? "./data/pglite";
+  // PGlite creates its directory non-recursively, so make sure parents exist first.
+  mkdirSync(dir, { recursive: true });
   const { PGlite } = await import("@electric-sql/pglite");
   return new PGliteDb(new PGlite(dir));
 }

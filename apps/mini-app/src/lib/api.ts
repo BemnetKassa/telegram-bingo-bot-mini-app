@@ -28,6 +28,8 @@ async function request<T>(path: string, opts: { method?: string; body?: unknown;
       headers: {
         "Content-Type": "application/json",
         ...(opts.token ? { Authorization: `Bearer ${opts.token}` } : {}),
+        // ngrok's free tunnel answers without its browser warning when this header is set.
+        ...(API_URL.includes(".ngrok") ? { "ngrok-skip-browser-warning": "true" } : {}),
       },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });

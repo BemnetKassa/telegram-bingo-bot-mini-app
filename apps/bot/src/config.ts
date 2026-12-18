@@ -10,6 +10,8 @@ export interface BotConfig {
   botUsername?: string;
   miniAppUrl: string;
   apiBaseUrl: string;
+  supportChatId?: string;
+  supportContact?: string;
   webhook?: WebhookConfig;
   nodeEnv: string;
 }
@@ -65,6 +67,8 @@ export function loadBotConfig(env: NodeJS.ProcessEnv = process.env): BotConfig {
     botUsername: trimEnv(env.BOT_USERNAME) || undefined,
     miniAppUrl: mini.toString(),
     apiBaseUrl,
+    supportChatId: trimEnv(env.SUPPORT_CHAT_ID) || undefined,
+    supportContact: trimEnv(env.SUPPORT_CONTACT) || undefined,
     webhook,
     nodeEnv,
   };

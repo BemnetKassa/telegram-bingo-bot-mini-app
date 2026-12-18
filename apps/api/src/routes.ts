@@ -62,6 +62,21 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
   const authLimiter = rateLimiter(30, 60_000);
   const actionLimiter = rateLimiter(120, 60_000);
 
+  // Shared-secret guard for endpoints the Telegram bot calls server-to-server.
+  const requireBotToken = (req: Request, res: Response, next: NextFunction) => {
+    const expected = config.botToken ?? "";
+    const provided = String(req.headers["x-bot-token"] ?? "");
+    const ok =
+      expected.length > 0 &&
+      provided.length === expected.length &&
+      timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+    if (!ok) {
+      res.status(401).json({ error: { code: "UNAUTHORIZED", message: "Invalid bot token" } });
+      return;
+    }
+    next();
+  };
+
   // ------------------------------------------------------------------ health
   router.get("/health", (_req, res) => {
     res.json({ ok: true, uptime: process.uptime() });
@@ -188,20 +203,80 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
   });
 
   // --------------------------------------------------------------- bot bridge
-  // Lets the Telegram bot look up a player's referral code using the shared bot token.
-  router.get("/bot/referral-code", authLimiter, async (req, res) => {
-    const expected = config.botToken ?? "";
-    const provided = String(req.headers["x-bot-token"] ?? "");
-    const ok =
-      expected.length > 0 &&
-      provided.length === expected.length &&
-      timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
-    if (!ok) throw new AppError("UNAUTHORIZED", "Invalid bot token", 401);
+  // Lets the Telegram bot look up players and their wallet using the shared bot token.
+  router.get("/bot/referral-code", authLimiter, requireBotToken, async (req, res) => {
     const telegramId = Number(req.query.telegramId);
     if (!Number.isInteger(telegramId) || telegramId <= 0) throw new AppError("VALIDATION", "telegramId is required");
     const user = await db.query<{ referral_code: string }>("SELECT referral_code FROM users WHERE telegram_id = $1", [telegramId]);
     if (user.rows.length === 0) throw new AppError("USER_NOT_FOUND", "User has not opened the Mini App yet", 404);
     res.json({ referralCode: user.rows[0].referral_code, telegramId });
+  });
+
+  const botRegisterSchema = z.object({
+    telegramId: z.number().int().positive(),
+    firstName: z.string().max(64).optional(),
+    lastName: z.string().max(64).nullable().optional(),
+    username: z.string().max(64).nullable().optional(),
+    language: z.string().max(8).optional(),
+    startParam: z.string().max(64).optional(),
+  });
+
+  // Registers a player from the bot (so /wallet works before the Mini App is opened).
+  router.post("/bot/register", authLimiter, requireBotToken, async (req, res) => {
+    const body = parse(botRegisterSchema, req.body);
+    const existing = await db.query<{ id: string }>("SELECT id FROM users WHERE telegram_id = $1", [body.telegramId]);
+    const created = existing.rows.length === 0;
+    const result = await loginOrRegister(db, config, {
+      telegramId: body.telegramId,
+      firstName: body.firstName?.trim() || `Player${body.telegramId % 10000}`,
+      lastName: body.lastName ?? null,
+      username: body.username ?? null,
+      // Only apply the Telegram locale on first registration so a language
+      // chosen with /language is not reset on every /start.
+      language: created ? (body.language ?? null) : null,
+      startParam: body.startParam ?? null,
+    });
+    res.json({
+      created,
+      balance: result.balance,
+      language: result.user.language,
+      referralCode: result.user.referralCode,
+    });
+  });
+
+  router.get("/bot/profile", authLimiter, requireBotToken, async (req, res) => {
+    const telegramId = Number(req.query.telegramId);
+    if (!Number.isInteger(telegramId) || telegramId <= 0) throw new AppError("VALIDATION", "telegramId is required");
+    const user = await db.query<{ id: string; language: string; referral_code: string; is_banned: boolean }>(
+      "SELECT id, language, referral_code, is_banned FROM users WHERE telegram_id = $1",
+      [telegramId],
+    );
+    if (user.rows.length === 0) {
+      res.json({ found: false, telegramId });
+      return;
+    }
+    const u = user.rows[0];
+    const balance = await getBalance(db, u.id);
+    const entries = await listLedger(db, u.id, 5);
+    res.json({
+      found: true,
+      telegramId,
+      balance,
+      language: u.language,
+      referralCode: u.referral_code,
+      isBanned: u.is_banned,
+      entries,
+    });
+  });
+
+  router.post("/bot/language", authLimiter, requireBotToken, async (req, res) => {
+    const body = parse(z.object({ telegramId: z.number().int().positive(), language: z.enum(["en", "am"]) }), req.body);
+    const updated = await db.query<{ id: string }>("UPDATE users SET language = $1 WHERE telegram_id = $2 RETURNING id", [
+      body.language,
+      body.telegramId,
+    ]);
+    if (updated.rows.length === 0) throw new AppError("USER_NOT_FOUND", "User is not registered yet", 404);
+    res.json({ ok: true, language: body.language });
   });
 
   // ------------------------------------------------------------------- admin

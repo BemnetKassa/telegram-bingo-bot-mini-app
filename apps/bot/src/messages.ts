@@ -4,7 +4,7 @@ export function detectLang(languageCode?: string): BotLang {
   return languageCode?.toLowerCase().startsWith("am") ? "am" : "en";
 }
 
-interface BotMessages {
+export interface BotMessages {
   playButton: string;
   start: string;
   help: string;
@@ -12,7 +12,31 @@ interface BotMessages {
   invite: (code: string, link: string) => string;
   inviteUnavailable: string;
   fallback: string;
-  commands: { start: string; help: string; invite: string };
+  // /wallet
+  walletTitle: string;
+  balanceLabel: (balance: number) => string;
+  recentLabel: string;
+  noActivity: string;
+  unknownLedger: string;
+  ledgerLabels: Record<string, string>;
+  // /language
+  languageTitle: string;
+  languageButtons: { en: string; am: string };
+  languageSaved: { en: string; am: string };
+  // /support
+  supportTitle: string;
+  supportPrompt: string;
+  supportSent: string;
+  supportUnavailable: string;
+  supportFallback: (contact: string | null) => string;
+  commands: {
+    start: string;
+    help: string;
+    invite: string;
+    wallet: string;
+    language: string;
+    support: string;
+  };
 }
 
 const en: BotMessages = {
@@ -40,7 +64,10 @@ const en: BotMessages = {
     "",
     "<b>Commands</b>",
     "/start — open the game",
+    "/wallet — check your coin balance",
     "/invite — get your personal invite link",
+    "/language — switch between English and አማርኛ",
+    "/support — contact support",
     "/help — this message",
   ].join("\n"),
   inviteNotRegistered: [
@@ -59,7 +86,42 @@ const en: BotMessages = {
     ].join("\n"),
   inviteUnavailable: "⚠️ Could not reach the game server right now. Please try again in a moment.",
   fallback: "Type /help to see how to play, or tap the button below to open the game.",
-  commands: { start: "Open the game", help: "How to play", invite: "Get your invite link" },
+  walletTitle: "💰 <b>Your wallet</b>",
+  balanceLabel: (balance) => `Balance: <b>${balance.toLocaleString("en-US")}</b> coins`,
+  recentLabel: "<b>Recent activity</b>",
+  noActivity: "No transactions yet.",
+  unknownLedger: "Transaction",
+  ledgerLabels: {
+    signup_grant: "Welcome bonus",
+    daily_bonus: "Daily bonus",
+    buy_in: "Room entry",
+    card_purchase: "Card purchase",
+    line_win: "Line win",
+    full_house_win: "Full house win",
+    referral_bonus: "Referral bonus",
+    admin_credit: "Admin credit",
+    admin_debit: "Admin debit",
+    refund: "Refund",
+  },
+  languageTitle: "🌐 <b>Choose your language</b>",
+  languageButtons: { en: "🇬🇧 English", am: "🇪🇹 አማርኛ" },
+  languageSaved: { en: "✅ Language set to English.", am: "✅ ቋንቋ ወደ አማርኛ ተቀይሯል።" },
+  supportTitle: "🛟 <b>Support</b>",
+  supportPrompt: "Send your question or problem in your next message and our team will look into it.",
+  supportSent: "✅ Your message has been sent to support. We will reply here as soon as possible.",
+  supportUnavailable: "⚠️ Support could not be reached right now. Please try again in a moment.",
+  supportFallback: (contact) =>
+    contact
+      ? ["🛟 <b>Support</b>", "", `Contact us at ${contact} and we will help you as soon as possible.`].join("\n")
+      : ["🛟 <b>Support</b>", "", "Support is not configured yet. Please try again later."].join("\n"),
+  commands: {
+    start: "Open the game",
+    help: "How to play",
+    invite: "Get your invite link",
+    wallet: "Coin balance & activity",
+    language: "Change language",
+    support: "Contact support",
+  },
 };
 
 const am: BotMessages = {
@@ -87,7 +149,10 @@ const am: BotMessages = {
     "",
     "<b>ትዕዛዞች</b>",
     "/start — ጨዋታውን ይክፈቱ",
+    "/wallet — የሳንቲም ቀሪ ሂሳብዎን ይመልከቱ",
     "/invite — የግል የግብዣ ማገናኛዎን ያግኙ",
+    "/language — በእንግሊዝኛ እና በአማርኛ ይቀይሩ",
+    "/support — ድጋፍ ያግኙ",
     "/help — ይህ መልእክት",
   ].join("\n"),
   inviteNotRegistered: [
@@ -106,7 +171,42 @@ const am: BotMessages = {
     ].join("\n"),
   inviteUnavailable: "⚠️ አሁን የጨዋታ ሰርቨሩን ማግኘት አልተቻለም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።",
   fallback: "/help ብለው እንዴት እንደሚጫወቱ ይመልከቱ፣ ወይም ጨዋታውን ለመክፈት ከታች ያለውን ቁልፍ ይጫኑ።",
-  commands: { start: "ጨዋታውን ይክፈቱ", help: "እንዴት እንደሚጫወቱ", invite: "የግብዣ ማገናኛ ያግኙ" },
+  walletTitle: "💰 <b>የእርስዎ ቦርሳ</b>",
+  balanceLabel: (balance) => `ቀሪ ሂሳብ: <b>${balance.toLocaleString("en-US")}</b> ሳንቲሞች`,
+  recentLabel: "<b>የቅርብ ግብይቶች</b>",
+  noActivity: "እስካሁን ምንም ግብይት የለም።",
+  unknownLedger: "ግብይት",
+  ledgerLabels: {
+    signup_grant: "የእንኳን ደህና መጡ ጉርሻ",
+    daily_bonus: "የቀን ጉርሻ",
+    buy_in: "የክፍል መግቢያ",
+    card_purchase: "የካርድ ግዢ",
+    line_win: "የመስመር ድል",
+    full_house_win: "የሙሉ ቤት ድል",
+    referral_bonus: "የግብዣ ጉርሻ",
+    admin_credit: "የአስተዳዳሪ ክሬዲት",
+    admin_debit: "የአስተዳዳሪ ዴቢት",
+    refund: "ተመላሽ",
+  },
+  languageTitle: "🌐 <b>ቋንቋ ይምረጡ</b>",
+  languageButtons: { en: "🇬🇧 English", am: "🇪🇹 አማርኛ" },
+  languageSaved: { en: "✅ Language set to English.", am: "✅ ቋንቋ ወደ አማርኛ ተቀይሯል።" },
+  supportTitle: "🛟 <b>ድጋፍ</b>",
+  supportPrompt: "ጥያቄዎን ወይም ችግርዎን በሚቀጥለው መልእክት ይጻፉ፣ ቡድናችን ይመለከተዋል።",
+  supportSent: "✅ መልእክትዎ ለድጋፍ ቡድኑ ተልኳል። በተቻለ ፍጥነት እንመልስልዎታለን።",
+  supportUnavailable: "⚠️ አሁን ድጋፍ ማግኘት አልተቻለም። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ።",
+  supportFallback: (contact) =>
+    contact
+      ? ["🛟 <b>ድጋፍ</b>", "", `በ${contact} ያግኙን፣ በተቻለ ፍጥነት እንረዳዎታለን።`].join("\n")
+      : ["🛟 <b>ድጋፍ</b>", "", "ድጋፍ ገና አልተዋቀረም። እባክዎ ቆይተው እንደገና ይሞክሩ።"].join("\n"),
+  commands: {
+    start: "ጨዋታውን ይክፈቱ",
+    help: "እንዴት እንደሚጫወቱ",
+    invite: "የግብዣ ማገናኛ ያግኙ",
+    wallet: "ቀሪ ሂሳብ እና ግብይቶች",
+    language: "ቋንቋ ይቀይሩ",
+    support: "ድጋፍ ያግኙ",
+  },
 };
 
 export const messages: Record<BotLang, BotMessages> = { en, am };
