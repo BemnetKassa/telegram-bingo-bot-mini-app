@@ -22,6 +22,7 @@ const envSchema = z.object({
   STARTING_GRANT: z.coerce.number().int().nonnegative().default(500),
   DAILY_BONUS: z.coerce.number().int().positive().default(100),
   REFERRAL_BONUS: z.coerce.number().int().nonnegative().default(100),
+  MIN_GAMES_FOR_WITHDRAW: z.coerce.number().int().nonnegative().default(10),
   CORS_ORIGIN: z.string().default("*"),
   BOT_TOKEN: optionalString,
   BOT_USERNAME: optionalString,
@@ -42,6 +43,7 @@ export interface AppConfig {
   startingGrant: number;
   dailyBonus: number;
   referralBonus: number;
+  minGamesForWithdraw: number;
   corsOrigin: string;
   botToken?: string;
   botUsername?: string;
@@ -72,6 +74,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     startingGrant: e.STARTING_GRANT,
     dailyBonus: e.DAILY_BONUS,
     referralBonus: e.REFERRAL_BONUS,
+    minGamesForWithdraw: e.MIN_GAMES_FOR_WITHDRAW,
     corsOrigin: e.CORS_ORIGIN,
     botToken: e.BOT_TOKEN,
     botUsername: e.BOT_USERNAME,

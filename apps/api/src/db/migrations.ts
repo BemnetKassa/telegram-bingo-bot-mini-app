@@ -146,7 +146,34 @@ VALUES
 ON CONFLICT (code) DO NOTHING;
 `;
 
-export const migrations: Migration[] = [{ id: "001_init", sql: INIT_SQL }];
+const PAYMENTS_SQL = `
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS registered_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS users_phone_key ON users (phone) WHERE phone IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS payment_requests (
+  id UUID PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(id),
+  kind TEXT NOT NULL CHECK (kind IN ('deposit', 'withdrawal')),
+  method TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  reference TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  reviewed_at TIMESTAMPTZ,
+  reviewed_by UUID,
+  ledger_id UUID
+);
+CREATE INDEX IF NOT EXISTS payment_requests_status_idx ON payment_requests (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS payment_requests_user_idx ON payment_requests (user_id, created_at DESC);
+`;
+
+export const migrations: Migration[] = [
+  { id: "001_init", sql: INIT_SQL },
+  { id: "002_phone_and_payments", sql: PAYMENTS_SQL },
+];
 
 export async function migrate(db: Db): Promise<void> {
   await db.query("CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");

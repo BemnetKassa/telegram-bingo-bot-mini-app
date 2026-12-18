@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z, type ZodType } from "zod";
 import type { AppConfig } from "./config";
@@ -12,6 +12,15 @@ import { claimDailyBonus } from "./services/bonus";
 import { getBalance, listLedger } from "./services/wallet";
 import { adminAdjustBalance } from "./services/admin";
 import { getLeaderboard, getUserHistory } from "./services/stats";
+import {
+  approvePaymentRequest,
+  countFinishedGames,
+  createPaymentRequest,
+  findPaymentRequestByPrefix,
+  listPaymentRequests,
+  normalizeEthiopianPhone,
+  rejectPaymentRequest,
+} from "./services/payments";
 
 function parse<T>(schema: ZodType<T>, data: unknown): T {
   const result = schema.safeParse(data);
@@ -247,8 +256,8 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
   router.get("/bot/profile", authLimiter, requireBotToken, async (req, res) => {
     const telegramId = Number(req.query.telegramId);
     if (!Number.isInteger(telegramId) || telegramId <= 0) throw new AppError("VALIDATION", "telegramId is required");
-    const user = await db.query<{ id: string; language: string; referral_code: string; is_banned: boolean }>(
-      "SELECT id, language, referral_code, is_banned FROM users WHERE telegram_id = $1",
+    const user = await db.query<{ id: string; language: string; referral_code: string; is_banned: boolean; phone: string | null; role: string }>(
+      "SELECT id, language, referral_code, is_banned, phone, role FROM users WHERE telegram_id = $1",
       [telegramId],
     );
     if (user.rows.length === 0) {
@@ -258,6 +267,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
     const u = user.rows[0];
     const balance = await getBalance(db, u.id);
     const entries = await listLedger(db, u.id, 5);
+    const gamesPlayed = await countFinishedGames(db, u.id);
     res.json({
       found: true,
       telegramId,
@@ -265,8 +275,116 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
       language: u.language,
       referralCode: u.referral_code,
       isBanned: u.is_banned,
+      phone: u.phone,
+      registered: Boolean(u.phone),
+      role: u.role,
+      isAdmin: config.adminIds.includes(telegramId) || u.role === "admin",
+      gamesPlayed,
+      minGamesForWithdraw: config.minGamesForWithdraw,
       entries,
     });
+  });
+
+  // Phone-only registration (players register from the bot with an Ethiopian mobile number).
+  router.post("/bot/register-phone", authLimiter, requireBotToken, async (req, res) => {
+    const body = parse(
+      z.object({ telegramId: z.number().int().positive(), phone: z.string().min(7).max(20) }),
+      req.body,
+    );
+    const phone = normalizeEthiopianPhone(body.phone);
+    if (!phone) throw new AppError("VALIDATION", "Enter a valid Ethiopian phone number like 09xxxxxxxx");
+    const user = await db.query<{ id: string; phone: string | null }>("SELECT id, phone FROM users WHERE telegram_id = $1", [body.telegramId]);
+    if (user.rows.length === 0) throw new AppError("USER_NOT_FOUND", "Open the bot with /start first", 404);
+    if (user.rows[0].phone) throw new AppError("ALREADY_REGISTERED", "This account already has a phone number", 409);
+    const taken = await db.query<{ id: string }>("SELECT id FROM users WHERE phone = $1", [phone]);
+    if (taken.rows.length > 0) throw new AppError("PHONE_TAKEN", "This phone number is already registered", 409);
+    await db.query("UPDATE users SET phone = $1, registered_at = $2 WHERE id = $3", [phone, new Date(), user.rows[0].id]);
+    res.json({ ok: true, phone });
+  });
+
+  const paymentRequestSchema = z.object({
+    telegramId: z.number().int().positive(),
+    kind: z.enum(["deposit", "withdrawal"]),
+    method: z.enum(["telebirr", "cbebirr"]),
+    amount: z.number().int().positive(),
+    phone: z.string().max(20).optional(),
+    reference: z.string().max(120).optional(),
+  });
+
+  router.post("/bot/payment-request", actionLimiter, requireBotToken, async (req, res) => {
+    const body = parse(paymentRequestSchema, req.body);
+    const user = await db.query<{ id: string }>("SELECT id FROM users WHERE telegram_id = $1", [body.telegramId]);
+    if (user.rows.length === 0) throw new AppError("USER_NOT_FOUND", "Open the bot with /start first", 404);
+    const request = await createPaymentRequest(db, config, {
+      userId: user.rows[0].id,
+      kind: body.kind,
+      method: body.method,
+      amount: body.amount,
+      phone: body.phone ?? null,
+      reference: body.reference ?? null,
+    });
+    res.json({ request });
+  });
+
+  router.get("/bot/payments", authLimiter, requireBotToken, async (req, res) => {
+    const telegramId = Number(req.query.telegramId);
+    if (!Number.isInteger(telegramId) || telegramId <= 0) throw new AppError("VALIDATION", "telegramId is required");
+    const user = await db.query<{ id: string }>("SELECT id FROM users WHERE telegram_id = $1", [telegramId]);
+    if (user.rows.length === 0) {
+      res.json({ requests: [] });
+      return;
+    }
+    const requests = await listPaymentRequests(db, { userId: user.rows[0].id, limit: 5 });
+    res.json({ requests });
+  });
+
+  // Admin actions from the bot (guarded by x-bot-token + ADMIN_TELEGRAM_IDS allowlist).
+  async function requireAdminTelegramId(telegramId: number): Promise<string | null> {
+    if (!config.adminIds.includes(telegramId)) throw new AppError("FORBIDDEN", "Admin access required", 403);
+    const admin = await db.query<{ id: string }>("SELECT id FROM users WHERE telegram_id = $1", [telegramId]);
+    return admin.rows[0]?.id ?? null;
+  }
+
+  router.get("/bot/admin/payments", authLimiter, requireBotToken, async (req, res) => {
+    const telegramId = Number(req.query.telegramId);
+    if (!Number.isInteger(telegramId) || telegramId <= 0) throw new AppError("VALIDATION", "telegramId is required");
+    await requireAdminTelegramId(telegramId);
+    const status = typeof req.query.status === "string" && ["pending", "approved", "rejected"].includes(req.query.status)
+      ? (req.query.status as "pending" | "approved" | "rejected")
+      : "pending";
+    const requests = await listPaymentRequests(db, { status, limit: 15 });
+    res.json({ requests });
+  });
+
+  router.post("/bot/admin/payments/approve", actionLimiter, requireBotToken, async (req, res) => {
+    const body = parse(z.object({ telegramId: z.number().int().positive(), requestId: z.string().min(4).max(36) }), req.body);
+    const adminUserId = await requireAdminTelegramId(body.telegramId);
+    const row = await findPaymentRequestByPrefix(db, body.requestId);
+    if (!row) throw new AppError("NOT_FOUND", "Pending request not found (or id is ambiguous)", 404);
+    const reviewed = await approvePaymentRequest(db, row.id, adminUserId);
+    await db.query(
+      `INSERT INTO admin_audit_logs (id, admin_user_id, action, target_user_id, payload, created_at)
+       VALUES ($1, $2, 'payment_approve', $3, $4, $5)`,
+      [randomUUID(), adminUserId, row.user_id, JSON.stringify({ requestId: row.id, kind: row.kind, amount: row.amount }), new Date()],
+    );
+    res.json(reviewed);
+  });
+
+  router.post("/bot/admin/payments/reject", actionLimiter, requireBotToken, async (req, res) => {
+    const body = parse(
+      z.object({ telegramId: z.number().int().positive(), requestId: z.string().min(4).max(36), reason: z.string().max(300).optional() }),
+      req.body,
+    );
+    const adminUserId = await requireAdminTelegramId(body.telegramId);
+    const row = await findPaymentRequestByPrefix(db, body.requestId);
+    if (!row) throw new AppError("NOT_FOUND", "Pending request not found (or id is ambiguous)", 404);
+    const reviewed = await rejectPaymentRequest(db, row.id, adminUserId, body.reason ?? null);
+    await db.query(
+      `INSERT INTO admin_audit_logs (id, admin_user_id, action, target_user_id, payload, created_at)
+       VALUES ($1, $2, 'payment_reject', $3, $4, $5)`,
+      [randomUUID(), adminUserId, row.user_id, JSON.stringify({ requestId: row.id, kind: row.kind, amount: row.amount, reason: body.reason ?? null }), new Date()],
+    );
+    res.json({ request: reviewed });
   });
 
   router.post("/bot/language", authLimiter, requireBotToken, async (req, res) => {

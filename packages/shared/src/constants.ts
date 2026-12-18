@@ -22,6 +22,8 @@ export const LEDGER_TYPES = [
   "referral_bonus",
   "admin_credit",
   "admin_debit",
+  "deposit",
+  "withdrawal",
   "refund",
 ] as const;
 
