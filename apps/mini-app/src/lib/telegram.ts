@@ -27,12 +27,8 @@ export interface TelegramWebApp {
   setBottomBarColor?(color: string): void;
   disableVerticalSwipes?(): void;
   enableClosingConfirmation?(): void;
-  BackButton: {
-    show(): void;
-    hide(): void;
-    onClick(cb: () => void): void;
-    offClick(cb: () => void): void;
-  };
+  onEvent?(event: string, callback: () => void): void;
+  offEvent?(event: string, callback: () => void): void;
   HapticFeedback?: {
     impactOccurred(style: "light" | "medium" | "heavy" | "rigid" | "soft"): void;
     notificationOccurred(type: "error" | "success" | "warning"): void;
@@ -54,20 +50,23 @@ export function hasTelegramInitData(): boolean {
   return Boolean(wa && wa.initData);
 }
 
+/**
+ * Telegram WebApp chrome: signal readiness, expand to the full viewport, match
+ * the dark theme colors and (inside real Telegram) guard against swipe-to-close.
+ */
 export function initTelegramUi(): void {
   const wa = getWebApp();
   if (!wa) return;
   try {
     wa.ready();
     wa.expand();
-    wa.setHeaderColor?.("#070b16");
-    wa.setBackgroundColor?.("#070b16");
-    wa.setBottomBarColor?.("#070b16");
+    wa.setHeaderColor?.("#2d0b5a");
+    wa.setBackgroundColor?.("#0f172a");
+    wa.setBottomBarColor?.("#0f172a");
     wa.disableVerticalSwipes?.();
-    // Only real Telegram clients support these safely.
     if (wa.initData) wa.enableClosingConfirmation?.();
   } catch {
-    // Older Telegram clients may miss some methods — safe to ignore.
+    // Older Telegram clients may miss some methods - safe to ignore.
   }
 }
 
@@ -79,33 +78,6 @@ export function haptic(kind: "light" | "medium" | "heavy" | "success" | "error" 
     else if (kind === "select") fb.selectionChanged();
     else fb.notificationOccurred(kind);
   } catch {
-    // ignore
+    // Haptics are optional (unsupported on desktop/web).
   }
-}
-
-export function telegramUser(): TelegramWebAppUser | null {
-  return getWebApp()?.initDataUnsafe?.user ?? null;
-}
-
-export function setTelegramBackButton(visible: boolean, onClick?: () => void): () => void {
-  const wa = getWebApp();
-  if (!wa?.BackButton) return () => undefined;
-  try {
-    if (visible) {
-      wa.BackButton.show();
-      if (onClick) wa.BackButton.onClick(onClick);
-    } else {
-      wa.BackButton.hide();
-    }
-  } catch {
-    // ignore
-  }
-  return () => {
-    try {
-      if (onClick) wa.BackButton.offClick(onClick);
-      wa.BackButton.hide();
-    } catch {
-      // ignore
-    }
-  };
 }

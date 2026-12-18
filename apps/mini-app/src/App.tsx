@@ -1,38 +1,140 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MeResponse, PublicConfig } from "@bingo/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { MeResponse } from "@bingo/shared";
 import { api, ApiError, type LoginResponse } from "./lib/api";
-import { getTranslator, I18nContext, type Language } from "./lib/i18n";
-import { disposeSocket, getSocket, type BingoClientSocket } from "./lib/socket";
-import { getWebApp, hasTelegramInitData, haptic, initTelegramUi, setTelegramBackButton } from "./lib/telegram";
-import { formatCoins } from "./lib/format";
-import { IconCoin, IconHome, IconTrophy, IconWallet } from "./components/Icons";
-import { Lobby } from "./screens/Lobby";
-import { Ranking } from "./screens/Ranking";
-import { Wallet } from "./screens/Wallet";
-import { RoomScreen } from "./screens/Room";
-
-type View = { name: "lobby" } | { name: "ranking" } | { name: "wallet" } | { name: "room"; roomId: string };
+import { getWebApp, hasTelegramInitData, initTelegramUi } from "./lib/telegram";
+import { GameProvider, useGame, type ProfileInfo, type ToastTone } from "./store/gameStore";
+import { HomeScreen } from "./screens/HomeScreen";
+import { CartelaScreen } from "./screens/CartelaScreen";
+import { LiveGameScreen } from "./screens/LiveGameScreen";
+import { HistoryScreen } from "./screens/HistoryScreen";
+import { WalletScreen } from "./screens/WalletScreen";
+import { ProfileScreen } from "./screens/ProfileScreen";
+import { BottomNav } from "./components/BottomNav";
+import { RulesModal } from "./components/RulesModal";
+import { IconHelp } from "./components/Icons";
 
 interface Session {
-  token: string;
-  user: MeResponse["user"];
-  balance: number;
+  profile: ProfileInfo;
+  mainWallet: number;
 }
 
-function readStoredLanguage(): Language | null {
-  const v = localStorage.getItem("bingo_lang");
-  return v === "en" || v === "am" ? v : null;
+function profileFromUser(user: MeResponse["user"], demo = false): ProfileInfo {
+  return {
+    id: user.id,
+    telegramId: user.telegramId,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    username: user.username,
+    photoUrl: getWebApp()?.initDataUnsafe?.user?.photo_url ?? null,
+    demo,
+  };
+}
+
+const TOAST_STYLES: Record<ToastTone, string> = {
+  info: "border-cyan-300/30 bg-[#10203c]/92 text-cyan-50",
+  success: "border-emerald-300/35 bg-[#072b22]/92 text-emerald-100",
+  error: "border-rose-300/35 bg-[#3b0d1b]/92 text-rose-100",
+};
+
+function ToastView() {
+  const { state, store } = useGame();
+  const toast = state.toast;
+  if (!toast) return null;
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex justify-center px-4">
+      <button
+        key={toast.id}
+        type="button"
+        onClick={store.dismissToast}
+        role="status"
+        className={`animate-rise pointer-events-auto w-full max-w-sm rounded-2xl border px-4 py-2.5 text-center text-xs font-bold shadow-2xl backdrop-blur-xl ${TOAST_STYLES[toast.tone]}`}
+      >
+        {toast.text}
+      </button>
+    </div>
+  );
+}
+
+function Shell() {
+  const { state } = useGame();
+  const live = state.tab === "game" && state.view === "live";
+
+  return (
+    <div
+      className="app-bg relative mx-auto flex min-h-dvh w-full max-w-md flex-col"
+      style={{ minHeight: "var(--tg-viewport-stable-height, 100dvh)" }}
+    >
+      <main className="flex-1">
+        {state.tab === "game" && state.view === "lobby" && <HomeScreen />}
+        {state.tab === "game" && state.view === "cartela" && <CartelaScreen />}
+        {state.tab === "game" && state.view === "live" && <LiveGameScreen />}
+        {state.tab === "history" && <HistoryScreen />}
+        {state.tab === "wallet" && <WalletScreen />}
+        {state.tab === "profile" && <ProfileScreen />}
+      </main>
+      {!live && <BottomNav />}
+      <RulesModal />
+      <ToastView />
+    </div>
+  );
+}
+
+function Splash() {
+  const letters = ["B", "I", "N", "G", "O"];
+  const colors = ["#3b82f6", "#6366f1", "#a855f7", "#22c55e", "#f97316"];
+
+  return (
+    <div className="app-bg flex min-h-dvh flex-col items-center justify-center gap-5 px-6 text-center">
+      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-white shadow-[0_0_35px_rgba(255,255,255,0.3)] ring-4 ring-amber-300/50">
+        <span className="bg-gradient-to-br from-[#7c3aed] to-[#4c1d95] bg-clip-text text-4xl font-black text-transparent">
+          B
+        </span>
+      </div>
+      <div>
+        <h1 className="gold-text text-3xl font-black tracking-tight">433Bingo</h1>
+        <div className="mt-3 flex justify-center gap-1.5">
+          {letters.map((letter, index) => (
+            <span
+              key={letter}
+              className="animate-pop flex h-8 w-8 items-center justify-center rounded-full text-sm font-black text-white shadow-lg ring-2 ring-white/20"
+              style={{ background: colors[index], animationDelay: `${index * 80}ms` }}
+            >
+              {letter}
+            </span>
+          ))}
+        </div>
+      </div>
+      <p className="text-xs font-semibold tracking-wide text-white/45">Loading your table…</p>
+    </div>
+  );
 }
 
 export default function App() {
   const [phase, setPhase] = useState<"loading" | "error" | "ready">("loading");
   const [bootError, setBootError] = useState("");
   const [session, setSession] = useState<Session | null>(null);
-  const [socket, setSocket] = useState<BingoClientSocket | null>(null);
-  const [config, setConfig] = useState<PublicConfig | null>(null);
-  const [view, setView] = useState<View>({ name: "lobby" });
-  const [lang, setLang] = useState<Language>(() => readStoredLanguage() ?? "en");
   const bootIdRef = useRef(0);
+
+  // Telegram WebApp: expand, safe-area/viewport height and header colors.
+  useEffect(() => {
+    initTelegramUi();
+    const wa = getWebApp();
+    const applyViewport = () => {
+      const height = wa?.viewportStableHeight || wa?.viewportHeight || window.innerHeight;
+      if (height > 0) {
+        document.documentElement.style.setProperty("--tg-viewport-stable-height", `${height}px`);
+      }
+    };
+    applyViewport();
+    const timer = window.setTimeout(applyViewport, 300);
+    window.addEventListener("resize", applyViewport);
+    wa?.onEvent?.("viewportChanged", applyViewport);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", applyViewport);
+      wa?.offEvent?.("viewportChanged", applyViewport);
+    };
+  }, []);
 
   const boot = useCallback(async () => {
     const bootId = ++bootIdRef.current;
@@ -70,24 +172,11 @@ export default function App() {
         res = await api.loginDev(devId, nameParam);
       }
       if (bootId !== bootIdRef.current) return;
-
-      const savedLang = readStoredLanguage();
-      if (savedLang) setLang(savedLang);
-      else if (res.user.language === "am") setLang("am");
-
-      disposeSocket();
-      const s = getSocket(res.token);
-      setSession({ token: res.token, user: res.user, balance: res.balance });
-      setSocket(s);
-      setView({ name: "lobby" });
+      setSession({ profile: profileFromUser(res.user), mainWallet: res.balance });
       setPhase("ready");
-      void api
-        .config()
-        .then(setConfig)
-        .catch(() => undefined);
     } catch (err) {
       if (bootId !== bootIdRef.current) return;
-      setBootError(err instanceof ApiError ? err.message : "Something went wrong");
+      setBootError(err instanceof ApiError ? err.message : "Could not connect to the game server.");
       setPhase("error");
     }
   }, []);
@@ -95,193 +184,62 @@ export default function App() {
   useEffect(() => {
     void boot();
     return () => {
-      bootIdRef.current++;
-      disposeSocket();
+      bootIdRef.current += 1;
     };
   }, [boot]);
 
-  // Live balance updates pushed by the game engine.
-  useEffect(() => {
-    if (!socket) return;
-    const onWallet = (p: { balance: number }) => {
-      setSession((prev) => (prev ? { ...prev, balance: p.balance } : prev));
-    };
-    socket.on("wallet:update", onWallet);
-    return () => {
-      socket.off("wallet:update", onWallet);
-    };
-  }, [socket]);
-
-  // Telegram native back button inside a room.
-  useEffect(() => {
-    if (view.name !== "room") return;
-    return setTelegramBackButton(true, () => setView({ name: "lobby" }));
-  }, [view.name]);
-
-  const t = useMemo(() => getTranslator(lang), [lang]);
-  const i18nValue = useMemo(() => ({ lang, t }), [lang, t]);
-
-  const setBalance = useCallback((balance: number) => {
-    setSession((prev) => (prev ? { ...prev, balance } : prev));
+  const continueOffline = useCallback(() => {
+    const waUser = getWebApp()?.initDataUnsafe?.user;
+    setSession({
+      profile: {
+        id: "offline-demo",
+        telegramId: waUser?.id ?? 0,
+        firstName: waUser?.first_name ?? "Guest",
+        lastName: waUser?.last_name ?? null,
+        username: waUser?.username ?? null,
+        photoUrl: waUser?.photo_url ?? null,
+        demo: true,
+      },
+      mainWallet: 500,
+    });
+    setPhase("ready");
   }, []);
-
-  const setLanguage = useCallback((next: Language) => {
-    setLang(next);
-    localStorage.setItem("bingo_lang", next);
-  }, []);
-
-  const openRoom = useCallback((roomId: string) => setView({ name: "room", roomId }), []);
-  const backToLobby = useCallback(() => setView({ name: "lobby" }), []);
 
   return (
-    <I18nContext.Provider value={i18nValue}>
-      {phase === "loading" && (
-        <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
-          <div className="flex gap-1.5">
-            {["B", "I", "N", "G", "O"].map((letter, i) => (
-              <span
-                key={letter}
-                className="animate-pop flex h-11 w-11 items-center justify-center rounded-full text-lg font-black text-white shadow-lg ring-2 ring-white/20"
-                style={{
-                  animationDelay: `${i * 70}ms`,
-                  background:
-                    ["#f43f5e", "#f97316", "#10b981", "#3b82f6", "#8b5cf6"][i],
-                }}
-              >
-                {letter}
-              </span>
-            ))}
-          </div>
-          <p className="text-sm font-medium text-white/50">{t("loading")}</p>
-        </div>
-      )}
+    <>
+      {phase === "loading" && <Splash />}
 
       {phase === "error" && (
-        <div className="flex min-h-screen items-center justify-center px-6">
-          <div className="glass w-full max-w-sm rounded-3xl p-6 text-center">
-            <p className="text-4xl">🎱</p>
-            <h1 className="mt-2 text-lg font-extrabold">{t("connectFailed")}</h1>
-            <p className="mt-1 break-words text-sm text-white/55">{bootError}</p>
+        <div className="app-bg flex min-h-dvh items-center justify-center px-5">
+          <div className="w-full max-w-sm rounded-3xl glass-gold p-6 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-300/10 text-amber-300 ring-1 ring-amber-300/25">
+              <IconHelp width={24} height={24} />
+            </div>
+            <h1 className="mt-3 text-lg font-black text-white">Connection problem</h1>
+            <p className="mt-1 break-words text-xs leading-relaxed text-white/55">{bootError}</p>
             <button
               type="button"
               onClick={() => void boot()}
-              className="mt-4 w-full rounded-2xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 py-3 text-sm font-extrabold text-white active:scale-[0.98]"
+              className="mt-4 w-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 py-3 text-sm font-extrabold text-white shadow-lg shadow-emerald-900/40 transition active:scale-[0.98]"
             >
-              {t("retry")}
+              Try again
+            </button>
+            <button
+              type="button"
+              onClick={continueOffline}
+              className="mt-2 w-full rounded-full glass px-4 py-2.5 text-xs font-bold text-white/70 transition active:scale-[0.98]"
+            >
+              Continue in offline demo mode
             </button>
           </div>
         </div>
       )}
 
-      {phase === "ready" && session && socket && (
-        <div className="mx-auto flex min-h-screen w-full max-w-md flex-col">
-          {view.name !== "room" && (
-            <header className="sticky top-0 z-30 flex items-center justify-between gap-0 border-b border-white/[0.06] bg-night-950/80 px-4 py-3 backdrop-blur-xl">
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-sm font-black text-white shadow-lg shadow-indigo-950/40">
-                  B
-                </div>
-                <span className="bg-gradient-to-r from-amber-200 via-amber-300 to-orange-400 bg-clip-text text-lg font-black tracking-tight text-transparent">
-                  BINGO
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLanguage(lang === "en" ? "am" : "en");
-                    haptic("select");
-                  }}
-                  className="rounded-full bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-bold text-white/70 ring-1 ring-white/10 transition active:scale-95"
-                  aria-label={t("language")}
-                >
-                  {lang === "en" ? "EN" : "አማ"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptic("select");
-                    setView({ name: "wallet" });
-                  }}
-                  className="flex items-center gap-1.5 rounded-full bg-amber-400/10 px-3 py-1.5 text-sm font-extrabold tabular-nums text-amber-300 ring-1 ring-amber-300/25 transition active:scale-95"
-                >
-                  <IconCoin width={15} height={15} />
-                  {formatCoins(session.balance)}
-                </button>
-              </div>
-            </header>
-          )}
-
-          <main className={`flex-1 ${view.name === "room" ? "" : "pb-24"}`}>
-            {view.name === "lobby" && (
-              <Lobby
-                token={session.token}
-                user={session.user}
-                socket={socket}
-                onOpenRoom={openRoom}
-                onBalance={setBalance}
-              />
-            )}
-            {view.name === "ranking" && <Ranking user={session.user} />}
-            {view.name === "wallet" && (
-              <Wallet
-                token={session.token}
-                balance={session.balance}
-                user={session.user}
-                config={config}
-                lang={lang}
-                onLanguage={setLanguage}
-                onBalance={setBalance}
-              />
-            )}
-            {view.name === "room" && (
-              <RoomScreen
-                token={session.token}
-                user={session.user}
-                balance={session.balance}
-                socket={socket}
-                roomId={view.roomId}
-                onBack={backToLobby}
-                onBalance={setBalance}
-              />
-            )}
-          </main>
-
-          {view.name !== "room" && (
-            <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.07] bg-night-950/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl">
-              <div className="mx-auto grid max-w-md grid-cols-3">
-                {(
-                  [
-                    { key: "lobby", target: { name: "lobby" } as View, label: t("lobby"), Icon: IconHome },
-                    { key: "ranking", target: { name: "ranking" } as View, label: t("ranking"), Icon: IconTrophy },
-                    { key: "wallet", target: { name: "wallet" } as View, label: t("wallet"), Icon: IconWallet },
-                  ] as const
-                ).map(({ key, target, label, Icon }) => {
-                  const active = view.name === key;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => {
-                        haptic("select");
-                        setView(target);
-                      }}
-                      className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-bold transition ${
-                        active ? "text-amber-300" : "text-white/40"
-                      }`}
-                    >
-                      <span className={`rounded-xl px-4 py-1 transition ${active ? "bg-amber-400/10" : ""}`}>
-                        <Icon width={21} height={21} />
-                      </span>
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </nav>
-          )}
-        </div>
+      {phase === "ready" && session && (
+        <GameProvider profile={session.profile} mainWallet={session.mainWallet}>
+          <Shell />
+        </GameProvider>
       )}
-    </I18nContext.Provider>
+    </>
   );
 }
