@@ -367,7 +367,11 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
        VALUES ($1, $2, 'payment_approve', $3, $4, $5)`,
       [randomUUID(), adminUserId, row.user_id, JSON.stringify({ requestId: row.id, kind: row.kind, amount: row.amount }), new Date()],
     );
-    res.json(reviewed);
+    const info = await db.query<{ telegram_id: string | number; first_name: string }>(
+      "SELECT telegram_id, first_name FROM users WHERE id = $1",
+      [row.user_id],
+    );
+    res.json({ ...reviewed, telegramId: Number(info.rows[0]?.telegram_id ?? 0), firstName: info.rows[0]?.first_name ?? "Player" });
   });
 
   router.post("/bot/admin/payments/reject", actionLimiter, requireBotToken, async (req, res) => {
@@ -384,7 +388,11 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
        VALUES ($1, $2, 'payment_reject', $3, $4, $5)`,
       [randomUUID(), adminUserId, row.user_id, JSON.stringify({ requestId: row.id, kind: row.kind, amount: row.amount, reason: body.reason ?? null }), new Date()],
     );
-    res.json({ request: reviewed });
+    const info = await db.query<{ telegram_id: string | number; first_name: string }>(
+      "SELECT telegram_id, first_name FROM users WHERE id = $1",
+      [row.user_id],
+    );
+    res.json({ request: reviewed, telegramId: Number(info.rows[0]?.telegram_id ?? 0), firstName: info.rows[0]?.first_name ?? "Player" });
   });
 
   router.post("/bot/language", authLimiter, requireBotToken, async (req, res) => {
