@@ -28,6 +28,13 @@ const envSchema = z.object({
   BOT_USERNAME: optionalString,
   CALL_INTERVAL_MS: optionalPositiveInt,
   INTERMISSION_MS: optionalPositiveInt,
+  BINGO_REGISTRATION_MS: optionalPositiveInt,
+  BINGO_CALL_MIN_MS: optionalPositiveInt,
+  BINGO_CALL_MAX_MS: optionalPositiveInt,
+  BINGO_FINISHED_MS: optionalPositiveInt,
+  BINGO_BOT_CLAIM_MS: optionalPositiveInt,
+  BINGO_BOT_MIN: optionalPositiveInt,
+  BINGO_BOT_MAX: optionalPositiveInt,
   DEV_LOGIN: z.enum(["true", "false"]).optional(),
 });
 
@@ -49,6 +56,15 @@ export interface AppConfig {
   botUsername?: string;
   callIntervalMs?: number;
   intermissionMs?: number;
+  /** 433Bingo table timing: how long the cartela registration window stays open. */
+  bingoRegistrationMs: number;
+  bingoCallMinMs?: number;
+  bingoCallMaxMs?: number;
+  /** Pause after a round finishes before the next registration window opens. */
+  bingoFinishedMs?: number;
+  bingoBotClaimMs?: number;
+  bingoBotMin: number;
+  bingoBotMax: number;
   allowDevLogin: boolean;
 }
 
@@ -80,6 +96,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     botUsername: e.BOT_USERNAME,
     callIntervalMs: e.CALL_INTERVAL_MS,
     intermissionMs: e.INTERMISSION_MS,
+    bingoRegistrationMs: e.BINGO_REGISTRATION_MS ?? 45_000,
+    bingoCallMinMs: e.BINGO_CALL_MIN_MS,
+    bingoCallMaxMs: e.BINGO_CALL_MAX_MS,
+    bingoFinishedMs: e.BINGO_FINISHED_MS,
+    bingoBotClaimMs: e.BINGO_BOT_CLAIM_MS,
+    bingoBotMin: e.BINGO_BOT_MIN ?? 12,
+    bingoBotMax: Math.max(e.BINGO_BOT_MIN ?? 12, e.BINGO_BOT_MAX ?? 24),
     allowDevLogin: e.DEV_LOGIN ? e.DEV_LOGIN === "true" : e.NODE_ENV !== "production",
   };
 }

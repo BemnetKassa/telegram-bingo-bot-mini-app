@@ -170,9 +170,48 @@ CREATE INDEX IF NOT EXISTS payment_requests_status_idx ON payment_requests (stat
 CREATE INDEX IF NOT EXISTS payment_requests_user_idx ON payment_requests (user_id, created_at DESC);
 `;
 
+const BINGO433_SQL = `
+CREATE TABLE IF NOT EXISTS bingo_rounds (
+  id UUID PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  stake INTEGER NOT NULL CHECK (stake IN (10, 20)),
+  round_no INTEGER NOT NULL,
+  phase TEXT NOT NULL DEFAULT 'registration' CHECK (phase IN ('registration', 'live', 'finished')),
+  registration_ends_at TIMESTAMPTZ NOT NULL,
+  live_started_at TIMESTAMPTZ,
+  finished_at TIMESTAMPTZ,
+  called_numbers INTEGER[] NOT NULL DEFAULT '{}',
+  derash INTEGER NOT NULL DEFAULT 0,
+  winner_user_id UUID REFERENCES users(id),
+  winner_name TEXT,
+  winner_cartela INTEGER,
+  winner_pattern TEXT,
+  winner_prize INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (stake, round_no)
+);
+CREATE INDEX IF NOT EXISTS bingo_rounds_stake_phase_idx ON bingo_rounds (stake, phase);
+
+CREATE TABLE IF NOT EXISTS bingo_entries (
+  round_id UUID NOT NULL REFERENCES bingo_rounds(id),
+  user_id UUID NOT NULL REFERENCES users(id),
+  cartela INTEGER NOT NULL CHECK (cartela BETWEEN 1 AND 120),
+  stake INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'joined' CHECK (status IN ('joined', 'won', 'lost', 'left')),
+  prize INTEGER NOT NULL DEFAULT 0,
+  pattern TEXT,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ,
+  PRIMARY KEY (round_id, user_id),
+  UNIQUE (round_id, cartela)
+);
+CREATE INDEX IF NOT EXISTS bingo_entries_user_idx ON bingo_entries (user_id, joined_at DESC);
+`;
+
 export const migrations: Migration[] = [
   { id: "001_init", sql: INIT_SQL },
   { id: "002_phone_and_payments", sql: PAYMENTS_SQL },
+  { id: "003_bingo433", sql: BINGO433_SQL },
 ];
 
 export async function migrate(db: Db): Promise<void> {
