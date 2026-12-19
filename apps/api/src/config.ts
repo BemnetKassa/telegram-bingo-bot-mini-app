@@ -14,6 +14,8 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: optionalString,
+  /** Direct (non-pooled) Neon connection string, used for schema migrations. */
+  DATABASE_URL_UNPOOLED: optionalString,
   PGLITE_DATA_DIR: optionalString,
   JWT_SECRET: z.string().min(8).default("dev-secret-change-me"),
   JWT_TTL_SECONDS: z.coerce.number().int().positive().default(60 * 60 * 24 * 7),
@@ -42,6 +44,7 @@ export interface AppConfig {
   env: "development" | "test" | "production";
   port: number;
   databaseUrl?: string;
+  databaseUrlUnpooled?: string;
   pgliteDataDir?: string;
   jwtSecret: string;
   jwtTtlSeconds: number;
@@ -82,6 +85,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     env: e.NODE_ENV,
     port: e.PORT,
     databaseUrl: e.DATABASE_URL,
+    databaseUrlUnpooled: e.DATABASE_URL_UNPOOLED,
     pgliteDataDir: e.PGLITE_DATA_DIR,
     jwtSecret: e.JWT_SECRET,
     jwtTtlSeconds: e.JWT_TTL_SECONDS,

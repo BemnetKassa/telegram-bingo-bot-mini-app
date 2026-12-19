@@ -149,8 +149,8 @@ export function attachBingo(
         const cartela = raw === null ? null : typeof raw === "number" ? raw : Number.NaN;
         const result = await engine.selectCartela(user.id, user.firstName || "Player", stake, cartela);
         if (!result.ok) {
-          notify(socket, { code: result.code ?? "SELECT_FAILED", message: result.reason ?? "Could not select this cartela." });
           // Re-send the authoritative snapshot so an optimistic client selection is reverted.
+          // The failure reason travels in the ack; no duplicate notice is emitted.
           sendState(socket, user, stake);
         }
         reply(ack, result);
@@ -168,9 +168,7 @@ export function attachBingo(
         }
         const pattern = typeof payload?.pattern === "string" ? payload.pattern : undefined;
         const result = await engine.claimBingo(user.id, stake, pattern);
-        if (!result.ok) {
-          notify(socket, { code: result.code ?? "CLAIM_FAILED", message: result.reason ?? "Could not claim Bingo." });
-        }
+        // Success/failure is delivered through the ack (and the state broadcast).
         reply(ack, result);
       } catch (err) {
         reply(ack, fail(socket, err));

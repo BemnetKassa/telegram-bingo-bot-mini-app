@@ -4,6 +4,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { Server as IOServer } from "socket.io";
 import type { AppConfig } from "./config";
 import { createDb, type Db } from "./db";
+import { PgDb } from "./db/pg";
 import { migrate } from "./db/migrations";
 import { AppError } from "./errors";
 import { GameEngine } from "./game/engine";
@@ -25,7 +26,18 @@ export interface AppInstance {
 
 export async function createApp(config: AppConfig, opts: { memoryDb?: boolean } = {}): Promise<AppInstance> {
   const db = await createDb(config, { memory: opts.memoryDb });
-  await migrate(db);
+  // Neon guidance: run schema migrations over the direct (non-pooled)
+  // connection and serve application traffic through the pooled one.
+  if (!opts.memoryDb && config.env !== "test" && config.databaseUrl && config.databaseUrlUnpooled) {
+    const migrationDb = new PgDb(config.databaseUrlUnpooled);
+    try {
+      await migrate(migrationDb);
+    } finally {
+      await migrationDb.close();
+    }
+  } else {
+    await migrate(db);
+  }
 
   const engine = new GameEngine(db, config);
   const bingoEngine = new BingoEngine(db, config);
