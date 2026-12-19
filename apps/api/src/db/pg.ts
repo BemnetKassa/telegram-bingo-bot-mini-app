@@ -8,9 +8,22 @@ export class PgDb implements Db {
   constructor(connectionString: string) {
     this.pool = new pg.Pool({
       connectionString,
-      max: 10,
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000,
+      // Neon guidance: keep application pools small on the pooled endpoint.
+      max: 5,
+      idleTimeoutMillis: 60_000,
+      // Neon computes can briefly take longer to accept new TLS connections
+      // while resuming; allow up to 30s before giving up on pool acquisition.
+      connectionTimeoutMillis: 30_000,
+      // Keep idle TCP connections alive through NAT/proxies; pooled endpoints
+      // such as Neon terminate idle clients on their own schedule.
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10_000,
+    });
+    // A pooled Postgres client can be dropped while idle (Neon scale-to-zero,
+    // network reset, proxy timeout). node-postgres emits `error` on the pool;
+    // without a listener Node treats it as unhandled and crashes the API.
+    this.pool.on("error", (err) => {
+      console.error("[db] idle postgres client error:", err.message);
     });
   }
 

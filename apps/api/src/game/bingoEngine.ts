@@ -469,7 +469,11 @@ export class BingoEngine {
   private callNext(table: TableRt): void {
     if (!this.running || table.phase !== "live" || table.finishing || table.locking) return;
     if (table.called.length >= BALL_MAX) {
-      void this.finishRound(table, null).catch((err) => console.error("[bingo] finish (board exhausted) failed", err));
+      // If a bot already completed a full house, let its claim timer finish
+      // the round. Otherwise nobody claimed the exhausted board -> refund.
+      if (!table.botTimer) {
+        void this.finishRound(table, null).catch((err) => console.error("[bingo] finish (board exhausted) failed", err));
+      }
       return;
     }
 
