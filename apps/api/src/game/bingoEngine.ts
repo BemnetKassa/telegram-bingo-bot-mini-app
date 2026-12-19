@@ -340,14 +340,21 @@ export class BingoEngine {
     table.bots = this.pickBots();
     table.botCartelas = new Map(table.bots.map((bot) => [bot.cartela, bot.name]));
 
-    try {
-      await this.db.query(
-        `INSERT INTO bingo_rounds (id, code, stake, round_no, phase, registration_ends_at, created_at)
-         VALUES ($1, $2, $3, $4, 'registration', $5, $6)`,
-        [table.roundId, table.code, table.stake, table.roundNo, new Date(table.registrationEndsAt), new Date(this.now())],
-      );
-    } catch (err) {
-      console.error("[bingo] persist registration failed", table.stake, table.roundNo, err);
+    // Registration inserts are idempotent (ON CONFLICT DO NOTHING) so a
+    // transient network reset can be retried without duplicating the round.
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        await this.db.query(
+          `INSERT INTO bingo_rounds (id, code, stake, round_no, phase, registration_ends_at, created_at)
+           VALUES ($1, $2, $3, $4, 'registration', $5, $6)
+           ON CONFLICT (id) DO NOTHING`,
+          [table.roundId, table.code, table.stake, table.roundNo, new Date(table.registrationEndsAt), new Date(this.now())],
+        );
+        break;
+      } catch (err) {
+        console.error(`[bingo] persist registration attempt ${attempt} failed`, table.stake, table.roundNo, err);
+        if (attempt < 3) await new Promise<void>((resolve) => setTimeout(resolve, 150 * attempt));
+      }
     }
     if (!this.running) return;
 
@@ -430,22 +437,30 @@ export class BingoEngine {
       table.botTimer = null;
     }
 
-    try {
-      await this.db.transaction(async (tx) => {
-        await tx.query(
-          "UPDATE bingo_rounds SET phase = 'live', live_started_at = $1, derash = $2 WHERE id = $3",
-          [new Date(table.liveStartedAt as number), table.derash, table.roundId],
-        );
-        for (const player of accepted) {
+    // Retry the live-start persistence on transient connection errors. The
+    // UPDATE is idempotent and entries use ON CONFLICT DO NOTHING, so a retry
+    // after an ambiguous commit cannot duplicate rows.
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        await this.db.transaction(async (tx) => {
           await tx.query(
-            `INSERT INTO bingo_entries (round_id, user_id, cartela, stake, status, joined_at)
-             VALUES ($1, $2, $3, $4, 'joined', $5)`,
-            [table.roundId, player.userId, player.cartela, table.stake, new Date(table.liveStartedAt as number)],
+            "UPDATE bingo_rounds SET phase = 'live', live_started_at = $1, derash = $2 WHERE id = $3",
+            [new Date(table.liveStartedAt as number), table.derash, table.roundId],
           );
-        }
-      });
-    } catch (err) {
-      console.error("[bingo] persist live start failed", table.roundId, err);
+          for (const player of accepted) {
+            await tx.query(
+              `INSERT INTO bingo_entries (round_id, user_id, cartela, stake, status, joined_at)
+               VALUES ($1, $2, $3, $4, 'joined', $5)
+               ON CONFLICT (round_id, user_id) DO NOTHING`,
+              [table.roundId, player.userId, player.cartela, table.stake, new Date(table.liveStartedAt as number)],
+            );
+          }
+        });
+        break;
+      } catch (err) {
+        console.error(`[bingo] persist live start attempt ${attempt} failed`, table.roundId, err);
+        if (attempt < 3) await new Promise<void>((resolve) => setTimeout(resolve, 150 * attempt));
+      }
     }
 
     for (const wallet of wallets) this.hooks.walletUpdated(wallet.userId, wallet.balance);
@@ -605,12 +620,7 @@ export class BingoEngine {
         settled = true;
       } catch (err) {
         console.error(`[bingo] settlement attempt ${attempt} failed`, table.roundId, err);
-        if (attempt < 3) {
-          await new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, 150 * attempt);
-            timer.unref?.();
-          });
-        }
+        if (attempt < 3) await new Promise<void>((resolve) => setTimeout(resolve, 150 * attempt));
       }
     }
     if (!settled) console.error("[bingo] settlement failed permanently", table.roundId);
