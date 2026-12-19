@@ -88,7 +88,7 @@ export function HomeScreen() {
 
         <div className="mt-3.5 flex items-center justify-between gap-2 px-1 text-[10px] font-semibold text-white/40">
           <span>
-            Play Wallet: <span className="font-black text-emerald-300">{formatNumber(state.playWallet)}</span> coins
+            Balance: <span className="font-black text-emerald-300">{formatNumber(state.balance)}</span> coins
           </span>
           {roundLive && <span className="text-amber-300/80">Round in progress — Play to watch</span>}
         </div>

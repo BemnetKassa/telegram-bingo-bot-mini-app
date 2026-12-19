@@ -1,28 +1,72 @@
 import { useGame } from "../store/gameStore";
 import { formatDateTime, formatNumber } from "../utils/format";
-import { IconCoin, IconGame, IconGift, IconTicket, IconWallet } from "../components/Icons";
+import type { PaymentRequestView } from "../lib/api";
+import { IconCoin, IconGift, IconRefresh, IconWallet } from "../components/Icons";
+
+const LEDGER_LABELS: Record<string, string> = {
+  signup_grant: "Welcome bonus",
+  daily_bonus: "Daily bonus",
+  buy_in: "Round entry",
+  line_win: "Bingo win",
+  full_house_win: "Bingo win",
+  referral_bonus: "Referral bonus",
+  admin_credit: "Admin credit",
+  admin_debit: "Admin adjustment",
+  deposit: "Deposit",
+  withdrawal: "Withdrawal",
+  refund: "Refund",
+};
+
+const STATUS_STYLES: Record<PaymentRequestView["status"], string> = {
+  pending: "bg-amber-300/10 text-amber-200 ring-amber-300/25",
+  approved: "bg-emerald-400/15 text-emerald-300 ring-emerald-300/25",
+  rejected: "bg-rose-400/10 text-rose-300 ring-rose-300/20",
+};
+
+function timestamp(iso: string): number {
+  const value = Date.parse(iso);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function methodLabel(method: PaymentRequestView["method"]): string {
+  if (method === "telebirr") return "Telebirr";
+  if (method === "cbebirr") return "CBE Birr";
+  return "Manual";
+}
 
 export function WalletScreen() {
   const { state, store } = useGame();
-  const transactions = state.walletTx;
+  const { ledger, payments, config, walletLoading } = state;
+  const bonus = config?.dailyBonus;
 
   return (
     <div className="animate-rise px-4 pb-28 pt-4">
-      <header>
-        <h1 className="text-xl font-black tracking-tight text-white">Wallet</h1>
-        <p className="mt-0.5 text-xs text-white/45">Demo balances for 433Bingo</p>
+      <header className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-black tracking-tight text-white">Wallet</h1>
+          <p className="mt-0.5 text-xs text-white/45">Your 433Bingo balance &amp; activity</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void store.refreshWallet()}
+          aria-label="Refresh wallet"
+          className="flex items-center gap-1 rounded-full glass px-3 py-2 text-[11px] font-extrabold text-amber-200 transition active:scale-95"
+        >
+          <IconRefresh width={13} height={13} className={walletLoading ? "animate-spin" : ""} />
+          Refresh
+        </button>
       </header>
 
-      {/* Main wallet */}
+      {/* Balance */}
       <section className="mt-4 rounded-3xl glass-gold p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-amber-200/75">
               <IconCoin width={13} height={13} />
-              Main Wallet
+              Wallet Balance
             </p>
             <p className="mt-1 text-3xl font-black tabular-nums text-white">
-              {formatNumber(state.mainWallet)}{" "}
+              {formatNumber(state.balance)}{" "}
               <span className="text-sm font-bold text-white/45">coins</span>
             </p>
           </div>
@@ -31,62 +75,102 @@ export function WalletScreen() {
           </span>
         </div>
         <p className="mt-2 text-[10px] leading-relaxed text-white/45">
-          Your demo balance from the bot account. Use the bot menu for demo deposits and withdrawals.
+          One balance for Play 10 and Play 20. Your stake is deducted when a round goes live and Bingo
+          winnings are credited back instantly.
         </p>
       </section>
 
-      {/* Play wallet */}
-      <section className="mt-3 rounded-3xl glass p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-emerald-300/80">
-              <IconGame width={13} height={13} />
-              Play Wallet
-            </p>
-            <p className="mt-1 text-3xl font-black tabular-nums text-emerald-300">
-              {formatNumber(state.playWallet)}{" "}
-              <span className="text-sm font-bold text-white/45">coins</span>
-            </p>
-          </div>
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 text-white shadow-lg shadow-emerald-900/30">
-            <IconTicket width={24} height={24} />
-          </span>
-        </div>
-        <p className="mt-2 text-[10px] leading-relaxed text-white/45">
-          Stakes come from your Play Wallet and Bingo winnings are credited back to it instantly.
-        </p>
+      {/* Actions */}
+      <section className="mt-3 grid grid-cols-2 gap-2">
         <button
           type="button"
-          onClick={store.addDemoBonus}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 py-3 text-sm font-extrabold text-white shadow-lg shadow-emerald-900/40 ring-1 ring-white/20 transition active:scale-[0.98]"
+          disabled={state.dailyBonusBusy}
+          onClick={() => void store.claimDailyBonus()}
+          className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 px-3 py-3 text-xs font-extrabold text-white shadow-lg shadow-emerald-900/40 ring-1 ring-white/20 transition active:scale-[0.98] disabled:opacity-60"
         >
           <IconGift width={16} height={16} />
-          Add 500 demo credits
+          <span>
+            {state.dailyBonusBusy
+              ? "Claiming…"
+              : bonus
+                ? `Daily Bonus +${formatNumber(bonus)}`
+                : "Daily Bonus"}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={store.openDeposit}
+          className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#0284c7] via-[#06b6d4] to-[#3b82f6] px-3 py-3 text-xs font-extrabold text-white shadow-lg shadow-cyan-900/40 ring-1 ring-white/20 transition active:scale-[0.98]"
+        >
+          <IconWallet width={16} height={16} />
+          <span>Deposit via Bot</span>
         </button>
       </section>
+      <p className="mt-2 px-1 text-[10px] leading-relaxed text-white/40">
+        Deposits and withdrawals are handled in the Telegram bot menu (Telebirr / CBE Birr). Your balance
+        updates here once a request is approved.
+      </p>
 
-      {/* Play activity */}
+      {/* Payment requests */}
+      {payments.length > 0 && (
+        <section className="mt-4">
+          <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-white/55">
+            Payment Requests
+          </h2>
+          <ul className="mt-2 space-y-1.5">
+            {payments.map((payment) => (
+              <li key={payment.id} className="flex items-center justify-between gap-3 rounded-2xl glass px-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-white/90">
+                    {payment.kind === "deposit" ? "Deposit" : "Withdrawal"} • {methodLabel(payment.method)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] font-medium text-white/40">
+                    {formatDateTime(timestamp(payment.createdAt))}
+                    {payment.reference ? ` • Ref ${payment.reference}` : ""}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="text-xs font-black tabular-nums text-white/85">
+                    {formatNumber(payment.amount)}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[9px] font-black uppercase tracking-wide ring-1 ${STATUS_STYLES[payment.status]}`}
+                  >
+                    {payment.status}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Ledger activity */}
       <section className="mt-4">
-        <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-white/55">Play activity</h2>
-        {transactions.length === 0 ? (
+        <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-white/55">Wallet Activity</h2>
+        {ledger.length === 0 ? (
           <div className="mt-2 rounded-2xl glass px-4 py-6 text-center text-xs font-medium text-white/40">
-            No play activity yet. Join a round to get started.
+            {walletLoading ? "Loading your activity…" : "No wallet activity yet. Claim your daily bonus or join a round."}
           </div>
         ) : (
           <ul className="mt-2 space-y-1.5">
-            {transactions.map((tx) => (
-              <li key={tx.id} className="flex items-center justify-between gap-3 rounded-2xl glass px-3 py-2.5">
+            {ledger.map((entry) => (
+              <li key={entry.id} className="flex items-center justify-between gap-3 rounded-2xl glass px-3 py-2.5">
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-bold text-white/90">{tx.label}</p>
-                  <p className="mt-0.5 text-[10px] font-medium text-white/40">{formatDateTime(tx.at)}</p>
+                  <p className="truncate text-xs font-bold text-white/90">
+                    {LEDGER_LABELS[entry.type] ?? entry.type}
+                  </p>
+                  <p className="mt-0.5 text-[10px] font-medium text-white/40">
+                    {formatDateTime(timestamp(entry.createdAt))} • Balance {formatNumber(entry.balanceAfter)}
+                  </p>
                 </div>
                 <span
                   className={`shrink-0 text-xs font-black tabular-nums ${
-                    tx.amount >= 0 ? "text-emerald-300" : "text-rose-300"
+                    entry.amount >= 0 ? "text-emerald-300" : "text-rose-300"
                   }`}
                 >
-                  {tx.amount >= 0 ? "+" : "−"}
-                  {formatNumber(Math.abs(tx.amount))}
+                  {entry.amount >= 0 ? "+" : "-"}
+                  {formatNumber(Math.abs(entry.amount))}
                 </span>
               </li>
             ))}
@@ -94,7 +178,7 @@ export function WalletScreen() {
         )}
       </section>
 
-      <p className="mt-4 text-center text-[10px] text-white/30">Demo only — no real money is involved.</p>
+      <p className="mt-4 text-center text-[10px] text-white/30">Demo coins only — no real money is involved.</p>
     </div>
   );
 }

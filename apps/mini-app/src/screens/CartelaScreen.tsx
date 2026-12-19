@@ -44,8 +44,8 @@ export function CartelaScreen() {
 
       {/* Info strip */}
       <div className="mt-3 grid grid-cols-4 gap-1.5">
-        <InfoCard label="Main Wallet" value={formatNumber(state.mainWallet)} valueClassName="text-[12px]" />
-        <InfoCard label="Play Wallet" value={formatNumber(state.playWallet)} tone="emerald" valueClassName="text-[12px]" />
+        <InfoCard label="Main Wallet" value={formatNumber(state.balance)} valueClassName="text-[12px]" />
+        <InfoCard label="Play Wallet" value={formatNumber(state.balance)} tone="emerald" valueClassName="text-[12px]" />
         <InfoCard label="Stake" value={round.stake} tone="cyan" valueClassName="text-[12px]" />
         <InfoCard label="Starts In" value={`${seconds} s`} tone="gold" valueClassName="text-[13px]" />
       </div>

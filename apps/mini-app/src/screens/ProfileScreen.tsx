@@ -73,7 +73,7 @@ export function ProfileScreen() {
             )}
             {profile.demo && (
               <span className="rounded-full bg-amber-300/10 px-2 py-0.5 text-[9px] font-bold text-amber-200 ring-1 ring-amber-300/25">
-                Offline demo
+                Dev login
               </span>
             )}
           </div>
@@ -113,9 +113,9 @@ export function ProfileScreen() {
           </span>
         </div>
         <p className="gold-text mt-2 text-sm font-black">433Bingo</p>
-        <p className="mt-1 text-[10px] text-white/40">Mini App v1.0.0 • Demo build</p>
+        <p className="mt-1 text-[10px] text-white/40">Mini App v1.0.0 • Live server</p>
         <p className="mt-2 text-[10px] leading-relaxed text-white/35">
-          Playable inside Telegram. All coins, deposits and withdrawals are for demo play only.
+          Playable inside Telegram. Coins, deposits and withdrawals are for demo play only.
         </p>
       </section>
     </div>

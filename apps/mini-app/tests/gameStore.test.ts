@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GameStore, type ProfileInfo } from "../src/store/gameStore";
-import { MockGameService } from "../src/services/gameService";
-import { CARTELA_COUNT, findWinningPatterns, isCellDaubed } from "../src/utils/bingo";
+import type { BingoHistoryEntry, LedgerEntryView, PublicConfig } from "@bingo/shared";
+import { GameStore, type GameStoreState, type ProfileInfo } from "../src/store/gameStore";
+import { MockGameService, type ClaimResult, type GameService, type RoundState, type ServiceNotice, type Stake } from "../src/services/gameService";
+import { ApiError, type AccountApi, type PaymentRequestView } from "../src/lib/api";
+import { CARTELA_COUNT, createEmptyMarks, findWinningPatterns, generateCartela, isCellDaubed, marksFromCalled } from "../src/utils/bingo";
 
 const PROFILE: ProfileInfo = {
   id: "u1",
@@ -28,7 +30,96 @@ class MemoryStorage {
   }
 }
 
-function makeService(): MockGameService {
+function blankRound(stake: Stake = 10): RoundState {
+  return {
+    roundNo: 0,
+    gameId: "BB------",
+    phase: "registration",
+    stake,
+    registrationEndsAt: 0,
+    liveStartedAt: null,
+    finishedAt: null,
+    called: [],
+    botCartelas: {},
+    players: [],
+    playerCartela: null,
+    derash: 0,
+    winner: null,
+  };
+}
+
+/** Controllable transport double: tests decide exactly which snapshots arrive. */
+class FakeGameService implements GameService {
+  private state: RoundState = blankRound();
+  private stateListeners = new Set<(state: RoundState) => void>();
+  private walletListeners = new Set<(balance: number) => void>();
+  private noticeListeners = new Set<(notice: ServiceNotice) => void>();
+  readonly stakes: Stake[] = [];
+  readonly selections: (number | null)[] = [];
+  readonly claims: string[] = [];
+  refreshCalls = 0;
+  leaveCalls = 0;
+  syncCalls = 0;
+  disposed = false;
+  claimResult: ClaimResult = { ok: true, prize: 30, pattern: "Row 1" };
+  onClaim: (() => void) | null = null;
+
+  getState(): RoundState {
+    return this.state;
+  }
+  subscribe(listener: (state: RoundState) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
+  }
+  subscribeWallet(listener: (balance: number) => void): () => void {
+    this.walletListeners.add(listener);
+    return () => this.walletListeners.delete(listener);
+  }
+  subscribeNotices(listener: (notice: ServiceNotice) => void): () => void {
+    this.noticeListeners.add(listener);
+    return () => this.noticeListeners.delete(listener);
+  }
+  setStake(stake: Stake): void {
+    this.stakes.push(stake);
+    this.state = { ...this.state, stake };
+    this.emitState(this.state);
+  }
+  selectCartela(cartela: number | null): void {
+    this.selections.push(cartela);
+  }
+  refreshTaken(): void {
+    this.refreshCalls += 1;
+  }
+  async claimBingo(pattern: string): Promise<ClaimResult> {
+    this.claims.push(pattern);
+    this.onClaim?.();
+    return this.claimResult;
+  }
+  leaveRound(): void {
+    this.leaveCalls += 1;
+  }
+  sync(): void {
+    this.syncCalls += 1;
+  }
+  dispose(): void {
+    this.disposed = true;
+    this.stateListeners.clear();
+    this.walletListeners.clear();
+    this.noticeListeners.clear();
+  }
+  emitState(state: RoundState): void {
+    this.state = state;
+    for (const listener of [...this.stateListeners]) listener(state);
+  }
+  emitWallet(balance: number): void {
+    for (const listener of [...this.walletListeners]) listener(balance);
+  }
+  emitNotice(notice: ServiceNotice): void {
+    for (const listener of [...this.noticeListeners]) listener(notice);
+  }
+}
+
+function makeMockService(): MockGameService {
   return new MockGameService({
     registrationMs: 1_000,
     callMinMs: 100,
@@ -47,6 +138,73 @@ function firstFree(service: MockGameService): number {
   throw new Error("No free cartela");
 }
 
+async function flush(times = 8): Promise<void> {
+  for (let i = 0; i < times; i += 1) await Promise.resolve();
+}
+
+const LEDGER: LedgerEntryView[] = [
+  { id: "l1", type: "signup_grant", amount: 500, balanceAfter: 777, gameId: null, createdAt: "2026-01-01T00:00:00.000Z" },
+];
+
+const HISTORY: BingoHistoryEntry[] = [
+  {
+    gameId: "BBHIST01",
+    startedAt: "2026-01-01T10:00:00.000Z",
+    finishedAt: "2026-01-01T10:02:00.000Z",
+    stake: 10,
+    cartela: 38,
+    status: "won",
+    prize: 120,
+    pattern: "Row 2",
+    winnerName: "You",
+  },
+];
+
+const PAYMENTS: PaymentRequestView[] = [
+  {
+    id: "p1",
+    kind: "deposit",
+    method: "telebirr",
+    phone: "0912345678",
+    amount: 100,
+    reference: "REF1",
+    status: "pending",
+    note: null,
+    createdAt: "2026-01-01T11:00:00.000Z",
+  },
+];
+
+const CONFIG: PublicConfig = { botUsername: "bingo_bot", startingGrant: 500, dailyBonus: 100, referralBonus: 100 };
+
+function makeAccount(overrides: Partial<AccountApi> = {}) {
+  let serverBalance = 777;
+  const account: AccountApi = {
+    me: vi.fn(async () => ({
+      user: {
+        id: "u1",
+        telegramId: 123,
+        firstName: "Tester",
+        lastName: null,
+        username: "tester",
+        language: "en",
+        role: "player",
+        referralCode: "ABC123",
+      },
+      balance: serverBalance,
+    })),
+    ledger: vi.fn(async () => LEDGER),
+    history: vi.fn(async () => HISTORY),
+    dailyBonus: vi.fn(async () => {
+      serverBalance = 877;
+      return { balance: serverBalance, amount: 100 };
+    }),
+    payments: vi.fn(async () => PAYMENTS),
+    config: vi.fn(async () => CONFIG),
+    ...overrides,
+  };
+  return { account, setServerBalance: (n: number) => (serverBalance = n) };
+}
+
 let store: GameStore | null = null;
 
 beforeEach(() => {
@@ -61,126 +219,263 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("GameStore", () => {
-  it("plays a full round: join, auto-daub, claim Bingo and update wallets/history", () => {
-    const service = makeService();
-    store = new GameStore({ profile: PROFILE, mainWallet: 250, service });
-    const initialPlayWallet = store.getState().playWallet;
-    expect(initialPlayWallet).toBe(500);
+describe("GameStore resume & real-time sync", () => {
+  it("resumes a live round from the first server snapshot with card and marks restored", () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
     expect(store.getState().view).toBe("lobby");
 
-    // Lobby -> Cartela selection with Play 10.
+    const card = generateCartela(38);
+    const called = [card[0][0], card[0][1], 75];
+    service.emitState({
+      ...blankRound(),
+      roundNo: 7,
+      gameId: "BBABC123",
+      phase: "live",
+      registrationEndsAt: 1_000,
+      liveStartedAt: 2_000,
+      called,
+      botCartelas: { 4: "Abebe" },
+      players: [
+        { id: "u1", name: "Tester", cartela: 38, isYou: true },
+        { id: "bot-4", name: "Abebe", cartela: 4, isYou: false },
+      ],
+      playerCartela: 38,
+      derash: 40,
+    });
+
+    let state = store.getState();
+    expect(state.view).toBe("live");
+    expect(state.card).toEqual(card);
+    expect(state.round.playerCartela).toBe(38);
+    expect(isCellDaubed(state.marked, 0, 0)).toBe(true);
+    expect(isCellDaubed(state.marked, 0, 1)).toBe(true);
+    // Resume does not invent local history or move the wallet.
+    expect(state.history).toHaveLength(0);
+    expect(state.balance).toBe(500);
+
+    // Finished round stays on the live screen so the player sees the result.
+    service.emitState({
+      ...state.round,
+      phase: "finished",
+      finishedAt: 3_000,
+      winner: { kind: "you", name: "Tester", cartela: 38, pattern: "Row 1", prize: 40 },
+    });
+    state = store.getState();
+    expect(state.view).toBe("live");
+    expect(state.round.winner).toMatchObject({ kind: "you", prize: 40 });
+    expect(state.balance).toBe(500);
+
+    // Wallet balance only changes when the backend says so.
+    service.emitWallet(540);
+    expect(store.getState().balance).toBe(540);
+  });
+
+  it("resumes a cartela reservation and otherwise waits on the lobby", () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
+
+    service.emitState({ ...blankRound(), roundNo: 2, gameId: "BBREG001", registrationEndsAt: 5_000 });
+    expect(store.getState().view).toBe("lobby");
+    expect(store.getState().selectedCartela).toBeNull();
+
+    service.emitState({ ...blankRound(), roundNo: 3, gameId: "BBRES001", registrationEndsAt: 5_000, playerCartela: 42 });
+    expect(store.getState().view).toBe("cartela");
+    expect(store.getState().selectedCartela).toBe(42);
+    expect(store.getState().card).toBeNull();
+  });
+
+  it("auto-daubs new calls, announces them, reacts to wallet pushes and resets on the next registration", () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
+    const card = generateCartela(38);
+
+    service.emitState({
+      ...blankRound(),
+      roundNo: 1,
+      gameId: "BBLIVE01",
+      phase: "live",
+      liveStartedAt: 1_000,
+      called: [card[0][0]],
+      playerCartela: 38,
+      derash: 30,
+    });
+    service.emitState({
+      ...service.getState(),
+      called: [card[0][0], card[1][1]],
+    });
+    const live = store.getState();
+    expect(isCellDaubed(live.marked, 0, 0)).toBe(true);
+    expect(isCellDaubed(live.marked, 1, 1)).toBe(true);
+    expect(store.getState().round.called).toHaveLength(2);
+
+    service.emitNotice({ code: "INSUFFICIENT_FUNDS", message: "Not enough coins to join this round." });
+    expect(store.getState().toast).toMatchObject({ tone: "error", text: "Not enough coins to join this round." });
+
+    // Next round after the result pause opens registration -> cartela screen.
+    service.emitState({ ...live.round, phase: "finished", finishedAt: 4_000, winner: null });
+    service.emitState({ ...blankRound(), roundNo: 2, gameId: "BBNEXT01", registrationEndsAt: 9_000 });
+    const next = store.getState();
+    expect(next.view).toBe("cartela");
+    expect(next.card).toBeNull();
+    expect(next.selectedCartela).toBeNull();
+    expect(next.marked).toEqual(createEmptyMarks());
+  });
+
+  it("syncs optimistic cartela picks with the authoritative snapshot and prevents selecting taken cartelas", () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
+    service.emitState({
+      ...blankRound(),
+      roundNo: 1,
+      gameId: "BBREG002",
+      registrationEndsAt: 5_000,
+      botCartelas: { 5: "Abebe", 9: "Sara" },
+    });
+
+    store.selectCartela(5);
+    expect(store.getState().selectedCartela).toBeNull();
+    expect(service.selections).toHaveLength(0);
+
+    store.selectCartela(38);
+    expect(store.getState().selectedCartela).toBe(38);
+    expect(service.selections).toEqual([38]);
+
+    // Server confirms the reservation.
+    service.emitState({ ...service.getState(), playerCartela: 38 });
+    expect(store.getState().selectedCartela).toBe(38);
+
+    // Another player wins the race: server snapshot has no reservation -> revert.
+    service.emitState({ ...service.getState(), playerCartela: null });
+    expect(store.getState().selectedCartela).toBeNull();
+
+    // Deselecting the current cartela sends null.
+    store.selectCartela(12);
+    store.selectCartela(12);
+    expect(store.getState().selectedCartela).toBeNull();
+    expect(service.selections).toEqual([38, 12, null]);
+  });
+});
+
+describe("GameStore with the full mock round", () => {
+  it("joins, auto-daubs, claims Bingo through the async service and moves to the next round", async () => {
+    const service = makeMockService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
+    expect(store.getState().balance).toBe(500);
+    expect(store.getState().view).toBe("lobby");
+
     store.play(10);
     expect(store.getState().view).toBe("cartela");
-    expect(store.getState().stake).toBe(10);
-
     const free = firstFree(service);
     store.selectCartela(free);
     expect(store.getState().selectedCartela).toBe(free);
-    expect(service.getState().playerCartela).toBe(free);
 
-    // Countdown ends -> round live, stake is charged and a history entry opens.
     vi.advanceTimersByTime(1_000);
-    const liveState = store.getState();
-    expect(liveState.view).toBe("live");
-    expect(liveState.playWallet).toBe(initialPlayWallet - 10);
-    expect(liveState.card).not.toBeNull();
-    expect(liveState.history[0]).toMatchObject({ status: "playing", gameId: liveState.round.gameId });
-    expect(liveState.walletTx[0]).toMatchObject({ kind: "stake", amount: -10 });
+    let state = store.getState();
+    expect(state.view).toBe("live");
+    expect(state.card).toEqual(generateCartela(free));
+    // The mock service does not move real coins; only server pushes do.
+    expect(state.balance).toBe(500);
 
-    // Calls auto-daub on the card when Automatic is on.
-    let won = false;
-    for (let step = 0; step < 80 && !won; step += 1) {
+    let claimed = false;
+    for (let step = 0; step < 80 && !claimed; step += 1) {
       vi.advanceTimersByTime(100);
-      const state = store.getState();
-      if (state.round.phase !== "live" || !state.card) break;
+      state = store.getState();
+      if (state.round.phase !== "live") break;
       const latest = state.round.called[state.round.called.length - 1];
-      // Find the latest call on the card and confirm it is marked automatically.
-      for (let r = 0; r < 5; r += 1) {
-        for (let c = 0; c < 5; c += 1) {
-          if (state.card[r][c] === latest) {
-            expect(isCellDaubed(state.marked, r, c)).toBe(true);
+      if (latest !== undefined) {
+        for (let r = 0; r < 5; r += 1) {
+          for (let c = 0; c < 5; c += 1) {
+            if (state.card?.[r][c] === latest) expect(isCellDaubed(state.marked, r, c)).toBe(true);
           }
         }
       }
       if (findWinningPatterns(state.marked).length > 0) {
         const derash = state.round.derash;
-        const beforeWin = state.playWallet;
-        store.claimBingo();
+        await store.claimBingo();
         const after = store.getState();
         expect(after.round.phase).toBe("finished");
-        expect(after.playWallet).toBe(beforeWin + derash);
-        expect(after.history[0]).toMatchObject({ status: "won", prize: derash });
-        expect(after.walletTx[0]).toMatchObject({ kind: "win", amount: derash });
-        won = true;
+        expect(after.round.winner).toMatchObject({ kind: "you", prize: derash });
+        expect(after.toast).toMatchObject({ tone: "success" });
+        expect(after.toast?.text).toContain("Bingo! You won");
+        claimed = true;
       }
     }
-    expect(won).toBe(true);
+    expect(claimed).toBe(true);
 
-    // Next registration window opens; the app returns to cartela selection.
     vi.advanceTimersByTime(200);
-    const next = store.getState();
-    expect(next.round.phase).toBe("registration");
-    expect(next.view).toBe("cartela");
-    expect(next.selectedCartela).toBeNull();
-    expect(next.card).toBeNull();
+    state = store.getState();
+    expect(state.round.phase).toBe("registration");
+    expect(state.view).toBe("cartela");
+    expect(state.card).toBeNull();
+    expect(state.selectedCartela).toBeNull();
   });
 
-  it("lets a player who joins mid-round watch only and blocks claiming", () => {
-    const service = makeService();
-    store = new GameStore({ profile: PROFILE, mainWallet: 0, service });
+  it("lets a spectator watch live rounds and ignores claims without a card", async () => {
+    const service = makeMockService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
     vi.advanceTimersByTime(1_000);
 
     store.play(10);
     expect(store.getState().view).toBe("live");
     expect(store.getState().card).toBeNull();
     expect(store.getState().round.playerCartela).toBeNull();
-    expect(store.getState().playWallet).toBe(500);
 
-    // A spectator has no card, so claiming is a harmless no-op.
-    const before = store.getState();
-    store.claimBingo();
+    await store.claimBingo();
     expect(store.getState().round.phase).toBe("live");
-    expect(store.getState().playWallet).toBe(before.playWallet);
-    expect(store.getState().history).toHaveLength(0);
+    expect(store.getState().toast).toBeNull();
 
     store.leaveGame();
     expect(store.getState().view).toBe("lobby");
     expect(store.getState().tab).toBe("game");
   });
 
-  it("supports manual marking when Automatic is off and only marks called numbers", () => {
-    const service = makeService();
-    store = new GameStore({ profile: PROFILE, mainWallet: 0, service });
+  it("supports manual daubing when Automatic is off and re-syncs when turned back on", () => {
+    const service = makeMockService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
     store.play(10);
     store.selectCartela(firstFree(service));
-    vi.advanceTimersByTime(1_000);
-    vi.advanceTimersByTime(100);
-
     store.toggleAutomatic();
     expect(store.getState().automatic).toBe(false);
+
+    vi.advanceTimersByTime(1_000);
+    // Advance a few calls until at least one called number is on this card
+    // (the cartela picked by firstFree is random).
+    for (let step = 0; step < 20; step += 1) {
+      const current = store.getState();
+      const currentCard = current.card!;
+      const calledNow = new Set(current.round.called);
+      const hit = currentCard.some((row, r) =>
+        row.some((value, c) => !(r === 2 && c === 2) && calledNow.has(value)),
+      );
+      if (hit) break;
+      vi.advanceTimersByTime(100);
+    }
     const state = store.getState();
     const card = state.card!;
     const called = new Set(state.round.called);
+    expect(called.size).toBeGreaterThan(0);
 
-    // Find a called cell that is not marked after turning Automatic off, and tap it.
-    let tapped = false;
-    for (let r = 0; r < 5 && !tapped; r += 1) {
-      for (let c = 0; c < 5 && !tapped; c += 1) {
-        if (called.has(card[r][c]) && !isCellDaubed(state.marked, r, c)) {
-          store.tapCell(r, c);
-          expect(isCellDaubed(store.getState().marked, r, c)).toBe(true);
-          tapped = true;
-        }
+    // Manual mode: the called number is not marked automatically.
+    let calledCell: [number, number] | null = null;
+    for (let r = 0; r < 5 && !calledCell; r += 1) {
+      for (let c = 0; c < 5 && !calledCell; c += 1) {
+        if (called.has(card[r][c]) && !(r === 2 && c === 2)) calledCell = [r, c];
       }
     }
+    expect(calledCell).not.toBeNull();
+    const [cr, cc] = calledCell!;
+    expect(isCellDaubed(store.getState().marked, cr, cc)).toBe(false);
+
+    store.tapCell(cr, cc);
+    expect(isCellDaubed(store.getState().marked, cr, cc)).toBe(true);
 
     // Tapping an uncalled cell does nothing.
     let uncalledTapped = false;
     for (let r = 0; r < 5 && !uncalledTapped; r += 1) {
       for (let c = 0; c < 5 && !uncalledTapped; c += 1) {
         const value = card[r][c];
-        if (!called.has(value)) {
+        if (!called.has(value) && !(r === 2 && c === 2)) {
           store.tapCell(r, c);
           expect(isCellDaubed(store.getState().marked, r, c)).toBe(false);
           uncalledTapped = true;
@@ -189,51 +484,48 @@ describe("GameStore", () => {
     }
     expect(uncalledTapped).toBe(true);
 
-    // Turning Automatic back on re-syncs all called numbers.
+    // Turning Automatic back on re-syncs every called number.
     store.toggleAutomatic();
     expect(store.getState().automatic).toBe(true);
+    const synced = store.getState();
     for (const n of called) {
       for (let r = 0; r < 5; r += 1) {
         for (let c = 0; c < 5; c += 1) {
-          if (card[r][c] === n) expect(isCellDaubed(store.getState().marked, r, c)).toBe(true);
+          if (card[r][c] === n) expect(isCellDaubed(synced.marked, r, c)).toBe(true);
         }
       }
     }
   });
 
-  it("blocks Play when the Play Wallet cannot cover the stake and offers a demo top-up", () => {
-    localStorage.setItem("bingo433:play-wallet:v1", "5");
-    store = new GameStore({ profile: PROFILE, mainWallet: 0, service: makeService() });
-    expect(store.getState().playWallet).toBe(5);
-
-    store.play(10);
-    expect(store.getState().tab).toBe("wallet");
-    expect(store.getState().view).toBe("lobby");
-    expect(store.getState().toast?.tone).toBe("error");
-
-    store.addDemoBonus();
-    expect(store.getState().playWallet).toBe(505);
-    expect(store.getState().walletTx[0]).toMatchObject({ kind: "bonus", amount: 500 });
-  });
-
-  it("forfeits an active card when leaving a live round and records it as lost", () => {
-    const service = makeService();
-    store = new GameStore({ profile: PROFILE, mainWallet: 0, service });
+  it("forfeits an active card when leaving a live round", () => {
+    const service = makeMockService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
     store.play(10);
     store.selectCartela(firstFree(service));
     vi.advanceTimersByTime(1_000);
     expect(store.getState().view).toBe("live");
+    expect(store.getState().card).not.toBeNull();
 
     store.leaveGame();
     const state = store.getState();
     expect(state.view).toBe("lobby");
+    expect(state.card).toBeNull();
     expect(service.getState().playerCartela).toBeNull();
-    expect(state.history[0]).toMatchObject({ status: "lost", winnerName: "Left the round" });
   });
 
-  it("remembers settings and persists the Play Wallet across sessions", () => {
-    const service = makeService();
-    store = new GameStore({ profile: PROFILE, mainWallet: 0, service });
+  it("blocks Play when the backend balance cannot cover the stake", () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 5, service });
+    store.play(10);
+    const state = store.getState();
+    expect(state.tab).toBe("wallet");
+    expect(state.view).toBe("lobby");
+    expect(state.toast?.tone).toBe("error");
+    expect(service.stakes).toHaveLength(0);
+  });
+
+  it("remembers settings across sessions without persisting balances", () => {
+    store = new GameStore({ profile: PROFILE, balance: 320, service: makeMockService() });
     store.toggleMute();
     store.toggleAutomatic();
     expect(store.getState().muted).toBe(true);
@@ -241,10 +533,130 @@ describe("GameStore", () => {
     store.dispose();
     store = null;
 
-    const restored = new GameStore({ profile: PROFILE, mainWallet: 0, service: makeService() });
-    store = restored;
-    expect(restored.getState().muted).toBe(true);
-    expect(restored.getState().automatic).toBe(false);
-    expect(restored.getState().playWallet).toBe(500);
+    store = new GameStore({ profile: PROFILE, balance: 120, service: makeMockService() });
+    expect(store.getState().muted).toBe(true);
+    expect(store.getState().automatic).toBe(false);
+    expect(store.getState().balance).toBe(120);
+  });
+});
+
+describe("GameStore backend account integration", () => {
+  it("loads balance, ledger, history, payments and config from the account API", async () => {
+    const { account } = makeAccount();
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service, account });
+    expect(store.getState().balance).toBe(500);
+    expect(store.getState().walletLoading).toBe(true);
+    expect(store.getState().historyLoading).toBe(true);
+
+    await flush();
+    const state: GameStoreState = store.getState();
+    expect(state.balance).toBe(777);
+    expect(state.ledger).toEqual(LEDGER);
+    expect(state.history).toEqual(HISTORY);
+    expect(state.payments).toEqual(PAYMENTS);
+    expect(state.config).toEqual(CONFIG);
+    expect(state.walletLoading).toBe(false);
+    expect(state.historyLoading).toBe(false);
+    expect(account.me).toHaveBeenCalledTimes(1);
+  });
+
+  it("claims the daily bonus through the API and surfaces ALREADY_CLAIMED errors", async () => {
+    const { account } = makeAccount();
+    store = new GameStore({ profile: PROFILE, balance: 0, service: new FakeGameService(), account });
+    await flush();
+
+    await store.claimDailyBonus();
+    expect(store.getState().balance).toBe(877);
+    expect(store.getState().toast).toMatchObject({ tone: "success" });
+    expect(store.getState().toast?.text).toContain("+100");
+    await flush();
+    expect(store.getState().ledger).toEqual(LEDGER);
+
+    vi.mocked(account.dailyBonus).mockRejectedValueOnce(
+      new ApiError("ALREADY_CLAIMED", "Daily bonus already claimed today", 409),
+    );
+    await store.claimDailyBonus();
+    expect(store.getState().toast).toMatchObject({
+      tone: "error",
+      text: "Daily bonus already claimed today",
+    });
+    expect(store.getState().dailyBonusBusy).toBe(false);
+  });
+
+  it("opens the Telegram bot for deposits and refreshes the wallet on demand", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("window", { open });
+    const { account, setServerBalance } = makeAccount();
+    store = new GameStore({ profile: PROFILE, balance: 0, service: new FakeGameService(), account });
+    await flush();
+
+    setServerBalance(950);
+    await store.refreshWallet();
+    expect(store.getState().balance).toBe(950);
+
+    store.openDeposit();
+    expect(open).toHaveBeenCalledWith("https://t.me/bingo_bot", "_blank", "noopener,noreferrer");
+  });
+
+  it("submits claims asynchronously, uses server reasons on failure and refreshes data after a round", async () => {
+    const { account } = makeAccount();
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service, account });
+    await flush();
+    const card = generateCartela(38);
+    const row = card[0];
+    service.emitState({
+      ...blankRound(),
+      roundNo: 1,
+      gameId: "BBCLAIM1",
+      phase: "live",
+      liveStartedAt: 1_000,
+      called: [...row],
+      playerCartela: 38,
+      derash: 30,
+    });
+    expect(findWinningPatterns(marksFromCalled(card, row)).length).toBeGreaterThan(0);
+
+    // Failure ack -> error toast, round untouched.
+    service.claimResult = { ok: false, reason: "This round has already finished." };
+    await store.claimBingo();
+    expect(service.claims).toHaveLength(1);
+    expect(store.getState().toast).toMatchObject({ tone: "error", text: "This round has already finished." });
+
+    // Success ack -> success toast with prize/pattern.
+    service.claimResult = { ok: true, prize: 30, pattern: "Row 1" };
+    await store.claimBingo();
+    expect(store.getState().toast?.tone).toBe("success");
+    expect(store.getState().toast?.text).toContain("30");
+
+    // A live -> finished snapshot triggers silent wallet + history refresh.
+    vi.mocked(account.history).mockClear();
+    vi.mocked(account.me).mockClear();
+    service.emitState({
+      ...service.getState(),
+      phase: "finished",
+      finishedAt: 9_000,
+      winner: { kind: "you", name: "Tester", cartela: 38, pattern: "Row 1", prize: 30 },
+    });
+    await flush();
+    expect(account.history).toHaveBeenCalled();
+    expect(account.me).toHaveBeenCalled();
+  });
+
+  it("refreshes wallet and history when their tabs are opened", async () => {
+    const { account } = makeAccount();
+    store = new GameStore({ profile: PROFILE, balance: 0, service: new FakeGameService(), account });
+    await flush();
+    vi.mocked(account.me).mockClear();
+    vi.mocked(account.history).mockClear();
+
+    store.setTab("wallet");
+    await flush();
+    expect(account.me).toHaveBeenCalled();
+
+    store.setTab("history");
+    await flush();
+    expect(account.history).toHaveBeenCalled();
   });
 });

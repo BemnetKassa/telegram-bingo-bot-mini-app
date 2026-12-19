@@ -119,7 +119,7 @@ describe("MockGameService lifecycle", () => {
     service.dispose();
   });
 
-  it("lets the player claim a line before bots complete a full house", () => {
+  it("lets the player claim a line before bots complete a full house", async () => {
     const service = makeService();
     const free = firstFreeCartela(service);
     service.setStake(10);
@@ -128,14 +128,14 @@ describe("MockGameService lifecycle", () => {
     expect(service.getState().phase).toBe("live");
 
     const card = generateCartela(free);
-    expect(service.claimBingo("Row 1").ok).toBe(false);
+    expect((await service.claimBingo("Row 1")).ok).toBe(false);
 
-    let claim: ReturnType<MockGameService["claimBingo"]> | null = null;
+    let claim: Awaited<ReturnType<MockGameService["claimBingo"]>> | null = null;
     for (let step = 0; step < 80 && service.getState().phase === "live"; step += 1) {
       const live = service.getState();
       const patterns = findWinningPatterns(marksFromCalled(card, live.called));
       if (patterns.length > 0 && !claim) {
-        claim = service.claimBingo(patterns[0].label);
+        claim = await service.claimBingo(patterns[0].label);
         break;
       }
       vi.advanceTimersByTime(100);
@@ -167,7 +167,7 @@ describe("MockGameService lifecycle", () => {
     service.dispose();
   });
 
-  it("leaveRound forfeits the player's cartela while the round stays live", () => {
+  it("leaveRound forfeits the player's cartela while the round stays live", async () => {
     const service = makeService();
     const free = firstFreeCartela(service);
     service.selectCartela(free);
@@ -177,7 +177,7 @@ describe("MockGameService lifecycle", () => {
     service.leaveRound();
     expect(service.getState().phase).toBe("live");
     expect(service.getState().playerCartela).toBeNull();
-    expect(service.claimBingo("Row 1")).toMatchObject({ ok: false });
+    expect(await service.claimBingo("Row 1")).toMatchObject({ ok: false });
     service.dispose();
   });
 

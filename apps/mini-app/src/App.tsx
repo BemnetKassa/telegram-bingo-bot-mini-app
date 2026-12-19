@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MeResponse } from "@bingo/shared";
-import { api, ApiError, type LoginResponse } from "./lib/api";
+import { api, ApiError, createHttpAccount, type LoginResponse } from "./lib/api";
 import { getWebApp, hasTelegramInitData, initTelegramUi } from "./lib/telegram";
+import { SocketGameService } from "./services/socketGameService";
 import { GameProvider, useGame, type ProfileInfo, type ToastTone } from "./store/gameStore";
 import { HomeScreen } from "./screens/HomeScreen";
 import { CartelaScreen } from "./screens/CartelaScreen";
@@ -14,8 +15,9 @@ import { RulesModal } from "./components/RulesModal";
 import { IconHelp } from "./components/Icons";
 
 interface Session {
+  token: string;
   profile: ProfileInfo;
-  mainWallet: number;
+  balance: number;
 }
 
 function profileFromUser(user: MeResponse["user"], demo = false): ProfileInfo {
@@ -172,7 +174,7 @@ export default function App() {
         res = await api.loginDev(devId, nameParam);
       }
       if (bootId !== bootIdRef.current) return;
-      setSession({ profile: profileFromUser(res.user), mainWallet: res.balance });
+      setSession({ token: res.token, profile: profileFromUser(res.user), balance: res.balance });
       setPhase("ready");
     } catch (err) {
       if (bootId !== bootIdRef.current) return;
@@ -188,22 +190,15 @@ export default function App() {
     };
   }, [boot]);
 
-  const continueOffline = useCallback(() => {
-    const waUser = getWebApp()?.initDataUnsafe?.user;
-    setSession({
-      profile: {
-        id: "offline-demo",
-        telegramId: waUser?.id ?? 0,
-        firstName: waUser?.first_name ?? "Guest",
-        lastName: waUser?.last_name ?? null,
-        username: waUser?.username ?? null,
-        photoUrl: waUser?.photo_url ?? null,
-        demo: true,
-      },
-      mainWallet: 500,
-    });
-    setPhase("ready");
-  }, []);
+  // One real-time service + account client per authenticated session. The
+  // provider disposes the socket when the session's UI unmounts.
+  const live = useMemo(() => {
+    if (!session) return null;
+    return {
+      service: new SocketGameService({ token: session.token }),
+      account: createHttpAccount(session.token),
+    };
+  }, [session]);
 
   return (
     <>
@@ -224,19 +219,17 @@ export default function App() {
             >
               Try again
             </button>
-            <button
-              type="button"
-              onClick={continueOffline}
-              className="mt-2 w-full rounded-full glass px-4 py-2.5 text-xs font-bold text-white/70 transition active:scale-[0.98]"
-            >
-              Continue in offline demo mode
-            </button>
           </div>
         </div>
       )}
 
-      {phase === "ready" && session && (
-        <GameProvider profile={session.profile} mainWallet={session.mainWallet}>
+      {phase === "ready" && session && live && (
+        <GameProvider
+          profile={session.profile}
+          balance={session.balance}
+          service={live.service}
+          account={live.account}
+        >
           <Shell />
         </GameProvider>
       )}

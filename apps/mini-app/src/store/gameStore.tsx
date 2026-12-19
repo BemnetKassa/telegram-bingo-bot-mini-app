@@ -1,10 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
-import {
-  createDefaultGameService,
-  type GameService,
-  type RoundState,
-  type Stake,
-} from "../services/gameService";
+import type { BingoHistoryEntry, LedgerEntryView, PublicConfig } from "@bingo/shared";
+import { createDefaultGameService, type GameService, type RoundState, type Stake } from "../services/gameService";
+import { ApiError, type AccountApi, type PaymentRequestView } from "../lib/api";
 import { announceBall, primeAudio, stopAnnouncements } from "../utils/announcer";
 import {
   applyCalledNumbers,
@@ -15,7 +12,8 @@ import {
   type BingoCard,
   type Marks,
 } from "../utils/bingo";
-import { haptic } from "../lib/telegram";
+import { formatNumber } from "../utils/format";
+import { getWebApp, haptic } from "../lib/telegram";
 
 export type TabKey = "game" | "history" | "wallet" | "profile";
 export type GameView = "lobby" | "cartela" | "live";
@@ -31,27 +29,6 @@ export interface ProfileInfo {
   demo?: boolean;
 }
 
-export interface HistoryEntry {
-  id: string;
-  gameId: string;
-  startedAt: number;
-  finishedAt: number;
-  stake: number;
-  cartela: number | null;
-  status: "playing" | "won" | "lost";
-  prize: number;
-  pattern: string | null;
-  winnerName: string | null;
-}
-
-export interface WalletTx {
-  id: string;
-  at: number;
-  kind: "stake" | "win" | "bonus";
-  amount: number;
-  label: string;
-}
-
 export interface Toast {
   id: number;
   text: string;
@@ -63,8 +40,8 @@ export interface GameStoreState {
   tab: TabKey;
   view: GameView;
   round: RoundState;
-  mainWallet: number;
-  playWallet: number;
+  /** Authoritative wallet balance from the backend (used for every stake). */
+  balance: number;
   stake: Stake;
   selectedCartela: number | null;
   /** The user's cartela for the current live/finished round (if playing). */
@@ -72,20 +49,22 @@ export interface GameStoreState {
   marked: Marks;
   automatic: boolean;
   muted: boolean;
-  history: HistoryEntry[];
-  walletTx: WalletTx[];
+  /** Server-side round history for this player. */
+  history: BingoHistoryEntry[];
+  historyLoading: boolean;
+  /** Backend wallet ledger (deposits, bonuses, stakes, winnings...). */
+  ledger: LedgerEntryView[];
+  /** Recent deposit / withdrawal requests handled by the bot + admins. */
+  payments: PaymentRequestView[];
+  walletLoading: boolean;
+  config: PublicConfig | null;
+  dailyBonusBusy: boolean;
   rulesOpen: boolean;
   toast: Toast | null;
   refreshing: boolean;
 }
 
-const KEY_HISTORY = "bingo433:history:v1";
-const KEY_WALLET = "bingo433:play-wallet:v1";
-const KEY_TX = "bingo433:wallet-tx:v1";
 const KEY_SETTINGS = "bingo433:settings:v1";
-const DEFAULT_PLAY_WALLET = 500;
-const DEMO_TOPUP = 500;
-const MAX_ENTRIES = 60;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -105,40 +84,6 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
-function readPlayWallet(): number {
-  try {
-    const raw = localStorage.getItem(KEY_WALLET);
-    if (raw === null) return DEFAULT_PLAY_WALLET;
-    const n = Number(raw);
-    return Number.isFinite(n) && n >= 0 ? Math.round(n) : DEFAULT_PLAY_WALLET;
-  } catch {
-    return DEFAULT_PLAY_WALLET;
-  }
-}
-
-function loadHistory(): HistoryEntry[] {
-  const list = readJson<HistoryEntry[]>(KEY_HISTORY, []);
-  if (!Array.isArray(list)) return [];
-  return list
-    .filter((e) => e && typeof e === "object" && typeof e.gameId === "string")
-    .map((e) =>
-      e.status === "playing"
-        ? {
-            ...e,
-            status: "lost" as const,
-            finishedAt: e.finishedAt || e.startedAt,
-            winnerName: e.winnerName ?? "Round interrupted",
-          }
-        : e,
-    )
-    .slice(0, MAX_ENTRIES);
-}
-
-function loadWalletTx(): WalletTx[] {
-  const list = readJson<WalletTx[]>(KEY_TX, []);
-  return Array.isArray(list) ? list.slice(0, MAX_ENTRIES) : [];
-}
-
 function readSettings(): { automatic: boolean; muted: boolean } {
   const raw = readJson<{ automatic?: boolean; muted?: boolean }>(KEY_SETTINGS, {});
   return {
@@ -147,41 +92,92 @@ function readSettings(): { automatic: boolean; muted: boolean } {
   };
 }
 
+export interface GameStoreOptions {
+  profile: ProfileInfo;
+  /** Starting balance from the login response (kept live by wallet pushes/API). */
+  balance: number;
+  service?: GameService;
+  account?: AccountApi | null;
+}
+
 export class GameStore {
   private state: GameStoreState;
   private listeners = new Set<() => void>();
   private service: GameService;
-  private unsubscribe: () => void;
+  private account: AccountApi | null;
+  private unsubscribeState: () => void;
+  private unsubscribeWallet: () => void;
+  private unsubscribeNotices: () => void;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private toastSeq = 0;
-  /** History entry created when the current live round started (if we joined). */
-  private activeEntryId: string | null = null;
+  private walletReqSeq = 0;
+  private historyReqSeq = 0;
+  private claiming = false;
+  private disposed = false;
 
-  constructor(opts: { profile: ProfileInfo; mainWallet: number; service?: GameService }) {
+  constructor(opts: GameStoreOptions) {
     this.service = opts.service ?? createDefaultGameService();
+    this.account = opts.account ?? null;
     const round = this.service.getState();
     const settings = readSettings();
+
+    // Resume immediately if the service already knows the current round
+    // (a live/finished round opens the live screen, a reservation opens the
+    // cartela picker); otherwise wait for the first server snapshot.
+    let view: GameView = "lobby";
+    let card: BingoCard | null = null;
+    let marked: Marks = createEmptyMarks();
+    let selectedCartela: number | null = null;
+    if (round.roundNo > 0) {
+      if (round.phase === "registration") {
+        selectedCartela = round.playerCartela;
+        if (selectedCartela !== null) view = "cartela";
+      } else {
+        view = "live";
+        card = round.playerCartela !== null ? generateCartela(round.playerCartela) : null;
+        marked = card ? marksFromCalled(card, round.called) : createEmptyMarks();
+      }
+    }
+
     this.state = {
       profile: opts.profile,
       tab: "game",
-      view: "lobby",
+      view,
       round,
-      mainWallet: opts.mainWallet,
-      playWallet: readPlayWallet(),
+      balance: Math.max(0, Math.round(Number.isFinite(opts.balance) ? opts.balance : 0)),
       stake: round.stake,
-      selectedCartela: round.playerCartela,
-      card: round.playerCartela !== null ? generateCartela(round.playerCartela) : null,
-      marked: createEmptyMarks(),
+      selectedCartela,
+      card,
+      marked,
       automatic: settings.automatic,
       muted: settings.muted,
-      history: loadHistory(),
-      walletTx: loadWalletTx(),
+      history: [],
+      historyLoading: Boolean(this.account),
+      ledger: [],
+      payments: [],
+      walletLoading: Boolean(this.account),
+      config: null,
+      dailyBonusBusy: false,
       rulesOpen: false,
       toast: null,
       refreshing: false,
     };
-    this.unsubscribe = this.service.subscribe((next) => this.onRound(next));
+
+    this.unsubscribeState = this.service.subscribe((next) => this.onRound(next));
+    this.unsubscribeWallet = this.service.subscribeWallet((balance) => {
+      if (this.disposed || !Number.isFinite(balance) || balance < 0) return;
+      this.set({ balance: Math.round(balance) });
+    });
+    this.unsubscribeNotices = this.service.subscribeNotices((notice) => {
+      if (this.disposed) return;
+      this.showToast(notice.message, notice.code === "INSUFFICIENT_FUNDS" ? "error" : "info");
+    });
+
+    if (this.account) {
+      void this.refreshWallet();
+      void this.loadHistory();
+    }
   }
 
   // -------------------------------------------------- external store plumbing
@@ -200,15 +196,6 @@ export class GameStore {
     for (const listener of [...this.listeners]) listener();
   }
 
-  private persistWallet(playWallet: number, walletTx: WalletTx[]): void {
-    writeJson(KEY_WALLET, playWallet);
-    writeJson(KEY_TX, walletTx);
-  }
-
-  private persistHistory(history: HistoryEntry[]): void {
-    writeJson(KEY_HISTORY, history);
-  }
-
   private persistSettings(): void {
     writeJson(KEY_SETTINGS, { automatic: this.state.automatic, muted: this.state.muted });
   }
@@ -216,147 +203,126 @@ export class GameStore {
   // ------------------------------------------------------ service event sync
 
   private onRound(next: RoundState): void {
+    if (this.disposed) return;
+    if (next.roundNo <= 0) {
+      // Blank placeholder while a stake table snapshot is still in flight.
+      if (next.stake !== this.state.round.stake) {
+        this.set({ round: next, stake: next.stake, selectedCartela: null, card: null, marked: createEmptyMarks() });
+      } else {
+        this.set({ round: next });
+      }
+      return;
+    }
+
     const prev = this.state.round;
+    const firstSnapshot = prev.roundNo <= 0;
+    const sameTable =
+      !firstSnapshot &&
+      prev.stake === next.stake &&
+      prev.roundNo === next.roundNo &&
+      prev.gameId === next.gameId &&
+      prev.phase === next.phase;
+    if (sameTable) {
+      this.syncSameRound(prev, next);
+      return;
+    }
+    this.transitionRound(prev, next, firstSnapshot);
+  }
 
-    // Same round, same phase: a new call, a cartela pick, extra taken tiles...
-    if (next.gameId === prev.gameId && next.phase === prev.phase) {
-      if (next.phase === "live") {
-        const grew = next.called.length > prev.called.length;
-        let marked = this.state.marked;
-        let card = this.state.card;
-        if (next.playerCartela === null) {
-          card = null;
-        } else if (!card) {
+  /** New calls, cartela reservations or a leave event inside the same round. */
+  private syncSameRound(prev: RoundState, next: RoundState): void {
+    if (next.phase === "registration") {
+      // Keep the optimistic selection in sync with the authoritative snapshot
+      // (reverts a rejected/lost cartela race).
+      this.set({ round: next, selectedCartela: next.playerCartela });
+      return;
+    }
+
+    if (next.phase === "live") {
+      let card = this.state.card;
+      let marked = this.state.marked;
+      const grew = next.called.length > prev.called.length;
+      const newCalls = grew ? next.called.slice(prev.called.length) : [];
+
+      if (next.playerCartela === null) {
+        card = null;
+        marked = createEmptyMarks();
+      } else {
+        if (!card || prev.playerCartela !== next.playerCartela) {
           card = generateCartela(next.playerCartela);
-          if (this.state.automatic) marked = marksFromCalled(card, next.called);
+          marked = this.state.automatic ? marksFromCalled(card, next.called) : createEmptyMarks();
+        } else if (grew) {
+          if (this.state.automatic) marked = applyCalledNumbers(marked, card, newCalls);
+          const latest = newCalls[newCalls.length - 1];
+          if (latest !== undefined) announceBall(latest, this.state.muted);
         }
-        if (grew && card) {
-          const latest = next.called[next.called.length - 1];
-          if (latest !== undefined) {
-            if (this.state.automatic) marked = applyCalledNumbers(marked, card, [latest]);
-            announceBall(latest, this.state.muted);
-          }
-        }
-        this.set({ round: next, marked, card });
-        return;
       }
-      this.set({ round: next });
+      this.set({ round: next, card, marked });
       return;
     }
 
-    // Registration window closed -> the live round starts.
-    if (next.phase === "live" && prev.phase === "registration") {
-      const joined = next.playerCartela !== null;
-      let playWallet = this.state.playWallet;
-      let walletTx = this.state.walletTx;
-      let history = this.state.history;
-      const card = next.playerCartela !== null ? generateCartela(next.playerCartela) : null;
-      const marked = card && this.state.automatic ? marksFromCalled(card, next.called) : createEmptyMarks();
-      this.activeEntryId = null;
+    // Finished snapshot re-broadcast (winner / entry finalization).
+    this.set({ round: next });
+  }
 
-      if (joined && card) {
-        playWallet = Math.max(0, playWallet - next.stake);
-        const entry: HistoryEntry = {
-          id: `h-${next.gameId}`,
-          gameId: next.gameId,
-          startedAt: next.liveStartedAt ?? Date.now(),
-          finishedAt: 0,
-          stake: next.stake,
-          cartela: next.playerCartela,
-          status: "playing",
-          prize: 0,
-          pattern: null,
-          winnerName: null,
-        };
-        history = [entry, ...history.filter((e) => e.id !== entry.id)].slice(0, MAX_ENTRIES);
-        this.activeEntryId = entry.id;
-        walletTx = [
-          {
-            id: `tx-${next.gameId}-stake`,
-            at: Date.now(),
-            kind: "stake" as const,
-            amount: -next.stake,
-            label: `Entry • Cartela #${next.playerCartela} • ${next.gameId}`,
-          },
-          ...walletTx,
-        ].slice(0, MAX_ENTRIES);
-        this.persistWallet(playWallet, walletTx);
-        this.persistHistory(history);
+  /** Round transitions, reload resume and stake-table switches. */
+  private transitionRound(prev: RoundState, next: RoundState, firstSnapshot: boolean): void {
+    const tableSwitch = !firstSnapshot && prev.stake !== next.stake;
+    const naturalNext = !firstSnapshot && !tableSwitch && next.phase === "registration" && prev.phase === "finished";
+    const currentView = this.state.view;
+
+    if (next.phase === "registration") {
+      let view: GameView = currentView;
+      if (naturalNext) {
+        // After a result pause the next registration window opens; take the
+        // player back to cartela selection (or keep them on the lobby).
+        view = currentView === "live" || currentView === "cartela" ? "cartela" : currentView;
+      } else if (next.playerCartela !== null) {
+        view = "cartela";
+      } else if (firstSnapshot || tableSwitch) {
+        // Reload with no reservation -> lobby; a Play button press set the
+        // view to cartela before switching tables, so preserve that intent.
+        view = currentView === "cartela" ? "cartela" : "lobby";
       }
-
       this.set({
         round: next,
-        view: this.state.view === "cartela" ? "live" : this.state.view,
-        selectedCartela: null,
-        card,
-        marked,
         stake: next.stake,
-        playWallet,
-        walletTx,
-        history,
-      });
-      return;
-    }
-
-    // Live round finished (either the user claimed Bingo or a bot won).
-    if (next.phase === "finished" && prev.phase === "live") {
-      let { history, playWallet, walletTx } = this.state;
-      const entryId = this.activeEntryId;
-      this.activeEntryId = null;
-
-      if (entryId) {
-        const winner = next.winner;
-        const won = winner?.kind === "you";
-        history = history.map((e) =>
-          e.id === entryId
-            ? {
-                ...e,
-                status: won ? ("won" as const) : ("lost" as const),
-                finishedAt: next.finishedAt ?? Date.now(),
-                prize: won && winner ? winner.prize : 0,
-                pattern: won && winner ? winner.pattern : null,
-                winnerName: winner?.name ?? null,
-              }
-            : e,
-        );
-        if (won && winner) {
-          playWallet += winner.prize;
-          walletTx = [
-            {
-              id: `tx-${next.gameId}-win`,
-              at: Date.now(),
-              kind: "win" as const,
-              amount: winner.prize,
-              label: `Bingo! ${winner.pattern} • ${next.gameId}`,
-            },
-            ...walletTx,
-          ].slice(0, MAX_ENTRIES);
-        }
-        this.persistWallet(playWallet, walletTx);
-        this.persistHistory(history);
-      }
-
-      this.set({ round: next, history, playWallet, walletTx });
-      return;
-    }
-
-    // A fresh registration window opened after the result pause.
-    if (next.phase === "registration" && prev.phase === "finished") {
-      const wasLiveView = this.state.view === "live";
-      this.activeEntryId = null;
-      this.set({
-        round: next,
-        view: wasLiveView ? "cartela" : this.state.view,
-        selectedCartela: null,
+        view,
+        selectedCartela: next.playerCartela,
         card: null,
         marked: createEmptyMarks(),
-        stake: next.stake,
       });
       return;
     }
 
-    // Fallback: keep the snapshot in sync.
-    this.set({ round: next });
+    // Live or finished round.
+    const card = next.playerCartela !== null ? generateCartela(next.playerCartela) : null;
+    const freshStart = !firstSnapshot && !tableSwitch && prev.phase === "registration";
+    // Resume restores daubs from the called list; a fresh start respects the
+    // Automatic toggle (manual players begin with an empty card).
+    const marked = card
+      ? this.state.automatic || !freshStart
+        ? marksFromCalled(card, next.called)
+        : createEmptyMarks()
+      : createEmptyMarks();
+
+    let view: GameView = currentView;
+    if (firstSnapshot || tableSwitch) view = "live";
+    else if (currentView === "cartela" || currentView === "live") view = "live";
+
+    this.set({
+      round: next,
+      stake: next.stake,
+      view,
+      selectedCartela: null,
+      card,
+      marked,
+    });
+
+    if (next.phase === "finished" && prev.phase === "live") {
+      void this.refreshWallet({ silent: true });
+      void this.loadHistory();
+    }
   }
 
   // ---------------------------------------------------------------- feedback
@@ -376,11 +342,19 @@ export class GameStore {
     this.set({ toast: null });
   };
 
+  private errorMessage(err: unknown, fallback: string): string {
+    if (err instanceof ApiError) return err.message || fallback;
+    if (err instanceof Error && err.message) return err.message;
+    return fallback;
+  }
+
   // ----------------------------------------------------------------- navigation
 
   setTab = (tab: TabKey): void => {
     haptic("select");
     this.set({ tab });
+    if (tab === "wallet") void this.refreshWallet({ silent: true });
+    if (tab === "history") void this.loadHistory();
   };
 
   openRules = (): void => {
@@ -396,19 +370,37 @@ export class GameStore {
   play = (stake: Stake): void => {
     haptic("medium");
     primeAudio();
-    if (this.state.playWallet < stake) {
+    if (this.state.balance < stake) {
       haptic("error");
-      this.showToast("Not enough Play Wallet credits — top up in the Wallet tab.", "error");
+      this.showToast("Not enough coins — claim your daily bonus or deposit in the Wallet tab.", "error");
       this.set({ tab: "wallet" });
+      void this.refreshWallet({ silent: true });
       return;
     }
-    const round = this.service.getState();
-    this.service.setStake(stake);
-    if (round.phase === "registration") {
-      this.set({ stake, tab: "game", view: "cartela" });
+
+    const activeStake = this.service.getState().stake;
+    if (activeStake !== stake) {
+      // Set the intent first so the synchronous table-switch snapshot handler
+      // opens the correct screen for the new stake.
+      this.set({ stake, tab: "game", view: "cartela", selectedCartela: null });
+      this.service.setStake(stake);
     } else {
-      // A round is already in progress: watch it (existing players keep their card).
-      this.set({ stake, tab: "game", view: "live" });
+      this.set({ stake, tab: "game" });
+    }
+
+    const round = this.service.getState();
+    if (round.roundNo <= 0) {
+      this.set({ view: round.phase === "registration" ? "cartela" : "live" });
+      return;
+    }
+    if (round.phase === "registration") {
+      this.set({ view: "cartela", selectedCartela: round.playerCartela });
+      return;
+    }
+    this.set({ view: "live" });
+    if (this.state.card === null && round.playerCartela !== null) {
+      const card = generateCartela(round.playerCartela);
+      this.set({ card, marked: marksFromCalled(card, round.called) });
     }
   };
 
@@ -422,15 +414,16 @@ export class GameStore {
 
   selectCartela = (cartela: number): void => {
     const round = this.service.getState();
-    if (round.phase !== "registration") return;
+    if (round.phase !== "registration" || round.roundNo <= 0) return;
     if (round.botCartelas[cartela]) {
       haptic("error");
       return;
     }
     haptic("select");
     const next = this.state.selectedCartela === cartela ? null : cartela;
-    this.service.selectCartela(next);
+    // Optimistic highlight; the next authoritative snapshot confirms or reverts it.
     this.set({ selectedCartela: next });
+    this.service.selectCartela(next);
   };
 
   refreshCartelas = (): void => {
@@ -481,7 +474,7 @@ export class GameStore {
     this.set({ marked: next });
   };
 
-  claimBingo = (): void => {
+  claimBingo = async (): Promise<void> => {
     const { round, card, marked } = this.state;
     if (round.phase !== "live" || !card || round.playerCartela === null) return;
     const patterns = findWinningPatterns(marked);
@@ -490,75 +483,145 @@ export class GameStore {
       this.showToast("Not a Bingo yet — mark more called numbers!", "error");
       return;
     }
-    const res = this.service.claimBingo(patterns[0].label);
-    if (res.ok) {
-      haptic("success");
-      this.showToast(`Bingo! You won ${res.prize} coins with ${res.pattern}.`, "success");
-    } else {
-      haptic("error");
-      this.showToast(res.reason ?? "Could not claim Bingo.", "error");
+    if (this.claiming) return;
+    this.claiming = true;
+    try {
+      const res = await this.service.claimBingo(patterns[0].label);
+      if (this.disposed) return;
+      if (res.ok) {
+        haptic("success");
+        this.showToast(
+          `Bingo! You won ${formatNumber(res.prize ?? 0)} coins with ${res.pattern ?? patterns[0].label}.`,
+          "success",
+        );
+      } else {
+        haptic("error");
+        this.showToast(res.reason ?? "Could not claim Bingo.", "error");
+      }
+    } finally {
+      this.claiming = false;
     }
   };
 
-  /** Live screen "Leave": forfeit an active card and return to the Lobby. */
+  /** Live screen "Leave": forfeits an active card / reservation and returns to the Lobby. */
   leaveGame = (): void => {
     haptic("medium");
-    const { round, history } = this.state;
-    if (round.phase === "live" && this.activeEntryId) {
-      const entryId = this.activeEntryId;
-      this.activeEntryId = null;
-      const nextHistory = history.map((e) =>
-        e.id === entryId && e.status === "playing"
-          ? {
-              ...e,
-              status: "lost" as const,
-              finishedAt: Date.now(),
-              winnerName: "Left the round",
-            }
-          : e,
-      );
-      this.persistHistory(nextHistory);
-      this.service.leaveRound();
-      this.set({ history: nextHistory, view: "lobby", tab: "game" });
-      return;
-    }
     this.service.leaveRound();
-    this.set({ view: "lobby", tab: "game" });
+    this.set({
+      view: "lobby",
+      tab: "game",
+      selectedCartela: null,
+      card: null,
+      marked: createEmptyMarks(),
+    });
   };
 
-  /** Live screen "Refresh": re-fetch the latest snapshot from the service. */
+  /** Live screen "Refresh": re-fetch the latest authoritative snapshot. */
   refreshRound = (): void => {
     haptic("light");
     this.service.sync();
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     this.set({ refreshing: true });
-    this.refreshTimer = setTimeout(() => this.set({ refreshing: false }), 450);
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      if (!this.disposed) this.set({ refreshing: false });
+    }, 450);
   };
 
   // ------------------------------------------------------------------ wallet
 
-  addDemoBonus = (): void => {
-    haptic("success");
-    const playWallet = this.state.playWallet + DEMO_TOPUP;
-    const walletTx = [
-      {
-        id: `tx-bonus-${Date.now()}`,
-        at: Date.now(),
-        kind: "bonus" as const,
-        amount: DEMO_TOPUP,
-        label: "Demo top-up",
-      },
-      ...this.state.walletTx,
-    ].slice(0, MAX_ENTRIES);
-    this.persistWallet(playWallet, walletTx);
-    this.set({ playWallet, walletTx });
-    this.showToast(`+${DEMO_TOPUP} play credits added (demo).`, "success");
+  /** Reload balance, ledger, payment requests and public config from the API. */
+  refreshWallet = async (opts: { silent?: boolean } = {}): Promise<void> => {
+    if (!this.account || this.disposed) return;
+    const req = ++this.walletReqSeq;
+    this.set({ walletLoading: true });
+    const account = this.account;
+    const [meRes, ledgerRes, paymentsRes, configRes] = await Promise.allSettled([
+      account.me(),
+      account.ledger(),
+      account.payments(),
+      this.state.config ? Promise.resolve(this.state.config) : account.config(),
+    ]);
+    if (this.disposed || req !== this.walletReqSeq) return;
+
+    const patch: Partial<GameStoreState> = { walletLoading: false };
+    const errors: unknown[] = [];
+    if (meRes.status === "fulfilled") patch.balance = Math.max(0, Math.round(meRes.value.balance));
+    else errors.push(meRes.reason);
+    if (ledgerRes.status === "fulfilled") patch.ledger = ledgerRes.value;
+    else errors.push(ledgerRes.reason);
+    if (paymentsRes.status === "fulfilled") patch.payments = paymentsRes.value;
+    else errors.push(paymentsRes.reason);
+    if (configRes.status === "fulfilled") patch.config = configRes.value;
+    else errors.push(configRes.reason);
+    this.set(patch);
+
+    if (!opts.silent && errors.length > 0) {
+      this.showToast(this.errorMessage(errors[0], "Could not refresh your wallet."), "error");
+    }
+  };
+
+  /** Reload the server-side round history for this player. */
+  loadHistory = async (): Promise<void> => {
+    if (!this.account || this.disposed) return;
+    const req = ++this.historyReqSeq;
+    this.set({ historyLoading: true });
+    try {
+      const history = await this.account.history();
+      if (this.disposed || req !== this.historyReqSeq) return;
+      this.set({ history, historyLoading: false });
+    } catch {
+      if (this.disposed || req !== this.historyReqSeq) return;
+      this.set({ historyLoading: false });
+    }
+  };
+
+  /** Claim today's daily bonus (once per UTC day, credited by the backend). */
+  claimDailyBonus = async (): Promise<void> => {
+    if (!this.account) {
+      this.showToast("Wallet is not connected.", "error");
+      return;
+    }
+    if (this.state.dailyBonusBusy) return;
+    haptic("light");
+    this.set({ dailyBonusBusy: true });
+    try {
+      const res = await this.account.dailyBonus();
+      if (this.disposed) return;
+      haptic("success");
+      this.set({ balance: Math.max(0, Math.round(res.balance)) });
+      this.showToast(`+${formatNumber(res.amount)} daily bonus credited.`, "success");
+      void this.refreshWallet({ silent: true });
+    } catch (err) {
+      haptic("error");
+      this.showToast(this.errorMessage(err, "Could not claim the daily bonus."), "error");
+    } finally {
+      if (!this.disposed) this.set({ dailyBonusBusy: false });
+    }
+  };
+
+  /** Deposits/withdrawals are handled from the Telegram bot menu. */
+  openDeposit = (): void => {
+    const bot = this.state.config?.botUsername;
+    if (!bot) {
+      this.showToast("Open the 433Bingo Telegram bot menu to deposit or withdraw.", "info");
+      return;
+    }
+    haptic("light");
+    const url = `https://t.me/${bot}`;
+    const wa = getWebApp();
+    if (wa?.openTelegramLink) wa.openTelegramLink(url);
+    else if (typeof window !== "undefined") window.open(url, "_blank", "noopener,noreferrer");
   };
 
   // ----------------------------------------------------------------- cleanup
 
   dispose(): void {
-    this.unsubscribe();
+    if (this.disposed) return;
+    this.disposed = true;
+    this.unsubscribeState();
+    this.unsubscribeWallet();
+    this.unsubscribeNotices();
     this.service.dispose();
     if (this.toastTimer) clearTimeout(this.toastTimer);
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
@@ -572,16 +635,18 @@ const GameContext = createContext<GameStore | null>(null);
 
 export function GameProvider(props: {
   profile: ProfileInfo;
-  mainWallet: number;
+  balance: number;
   service?: GameService;
+  account?: AccountApi | null;
   children: ReactNode;
 }) {
   const storeRef = useRef<GameStore | null>(null);
   if (!storeRef.current) {
     storeRef.current = new GameStore({
       profile: props.profile,
-      mainWallet: props.mainWallet,
+      balance: props.balance,
       service: props.service,
+      account: props.account,
     });
   }
   useEffect(() => {
