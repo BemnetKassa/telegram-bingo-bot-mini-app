@@ -586,20 +586,24 @@ export class BingoEngine {
             [now, table.roundId],
           );
 
-          if (winner && winner.userId) {
-            await tx.query(
-              "UPDATE bingo_entries SET status = 'won', prize = $1, pattern = $2, finished_at = $3 WHERE round_id = $4 AND user_id = $5",
-              [winner.prize, winner.pattern, now, table.roundId, winner.userId],
-            );
-            const move = await moveCoins(tx, {
-              userId: winner.userId,
-              type: winner.pattern === "Full House" ? "full_house_win" : "line_win",
-              amount: winner.prize,
-              idempotencyKey: `bingo:${table.roundId}:win`,
-              gameId: table.roundId,
-              metadata: { code: table.code, cartela: winner.cartela, pattern: winner.pattern },
-            });
-            pending.push({ userId: winner.userId, balance: move.balance });
+          if (winner) {
+            if (winner.userId) {
+              await tx.query(
+                "UPDATE bingo_entries SET status = 'won', prize = $1, pattern = $2, finished_at = $3 WHERE round_id = $4 AND user_id = $5",
+                [winner.prize, winner.pattern, now, table.roundId, winner.userId],
+              );
+              const move = await moveCoins(tx, {
+                userId: winner.userId,
+                type: winner.pattern === "Full House" ? "full_house_win" : "line_win",
+                amount: winner.prize,
+                idempotencyKey: `bingo:${table.roundId}:win`,
+                gameId: table.roundId,
+                metadata: { code: table.code, cartela: winner.cartela, pattern: winner.pattern },
+              });
+              pending.push({ userId: winner.userId, balance: move.balance });
+            }
+            // A bot winner (userId: null) takes the derash: human entries were
+            // already marked lost above and their buy-ins are not refunded.
           } else {
             // Nobody claimed: refund the players who were still in the round.
             for (const player of table.players) {
