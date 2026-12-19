@@ -1,4 +1,6 @@
 import type {
+  BingoHistoryEntry,
+  BingoHistoryResponse,
   HistoryRow,
   LedgerEntryView,
   LeaderboardRow,
@@ -57,6 +59,40 @@ export interface LoginResponse extends MeResponse {
   token: string;
 }
 
+export interface PaymentRequestView {
+  id: string;
+  kind: "deposit" | "withdrawal";
+  method: "telebirr" | "cbebirr" | "manual";
+  phone: string;
+  amount: number;
+  reference: string | null;
+  status: "pending" | "approved" | "rejected";
+  note: string | null;
+  createdAt: string;
+}
+
+/** Account endpoints used by the Mini App for wallet, ledger and history. */
+export interface AccountApi {
+  me(): Promise<MeResponse>;
+  ledger(): Promise<LedgerEntryView[]>;
+  history(): Promise<BingoHistoryEntry[]>;
+  dailyBonus(): Promise<{ balance: number; amount: number }>;
+  payments(): Promise<PaymentRequestView[]>;
+  config(): Promise<PublicConfig>;
+}
+
+export function createHttpAccount(token: string): AccountApi {
+  return {
+    me: () => request<MeResponse>("/api/me", { token }),
+    ledger: async () => (await request<{ entries: LedgerEntryView[] }>("/api/wallet/ledger?limit=50", { token })).entries,
+    history: async () => (await request<BingoHistoryResponse>("/api/bingo/history?limit=30", { token })).rows,
+    dailyBonus: () => request<{ balance: number; amount: number }>("/api/wallet/daily-bonus", { method: "POST", token }),
+    payments: async () =>
+      (await request<{ requests: PaymentRequestView[] }>("/api/wallet/payments?limit=10", { token })).requests,
+    config: () => request<PublicConfig>("/api/config"),
+  };
+}
+
 export const api = {
   config: () => request<PublicConfig>("/api/config"),
   loginWithTelegram: (initData: string, startParam?: string) =>
@@ -66,6 +102,8 @@ export const api = {
   me: (token: string) => request<MeResponse>("/api/me", { token }),
   ledger: (token: string) => request<{ entries: LedgerEntryView[] }>("/api/wallet/ledger?limit=50", { token }),
   dailyBonus: (token: string) => request<{ balance: number; amount: number }>("/api/wallet/daily-bonus", { method: "POST", token }),
+  payments: (token: string) => request<{ requests: PaymentRequestView[] }>("/api/wallet/payments?limit=10", { token }),
+  bingoHistory: (token: string) => request<BingoHistoryResponse>("/api/bingo/history?limit=30", { token }),
   rooms: () => request<{ rooms: RoomSummary[] }>("/api/rooms"),
   leaderboard: () => request<{ rows: LeaderboardRow[] }>("/api/leaderboard?limit=20"),
   history: (token: string) => request<{ rows: HistoryRow[] }>("/api/me/history?limit=30", { token }),

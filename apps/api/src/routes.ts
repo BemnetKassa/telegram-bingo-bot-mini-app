@@ -7,6 +7,8 @@ import { AppError } from "./errors";
 import { validateInitData, signInitData } from "./auth/initData";
 import { verifySession, type SessionUser } from "./auth/jwt";
 import type { GameEngine } from "./game/engine";
+import { isBingoStake, type BingoEngine } from "./game/bingoEngine";
+import { listBingoHistory } from "./services/bingoHistory";
 import { loginOrRegister } from "./services/users";
 import { claimDailyBonus } from "./services/bonus";
 import { getBalance, listLedger } from "./services/wallet";
@@ -51,7 +53,7 @@ function rateLimiter(limit: number, windowMs: number) {
   };
 }
 
-export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): Router {
+export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, bingoEngine: BingoEngine): Router {
   const router = Router();
 
   const requireAuth = (req: Request, res: Response, next: NextFunction) => {
@@ -195,6 +197,16 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
     res.json(result);
   });
 
+  router.get("/wallet/payments", requireAuth, async (req, res) => {
+    const session = getSessionUser(res);
+    const limit = Number(req.query.limit ?? 10);
+    const requests = await listPaymentRequests(db, {
+      userId: session.id,
+      limit: Number.isFinite(limit) ? limit : 10,
+    });
+    res.json({ requests });
+  });
+
   // ------------------------------------------------------------------- rooms
   router.get("/rooms", async (_req, res) => {
     res.json({ rooms: engine.listRooms() });
@@ -209,6 +221,25 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine): 
     const session = getSessionUser(res);
     const limit = Number(req.query.limit ?? 20);
     res.json({ rows: await getUserHistory(db, session.id, Number.isFinite(limit) ? limit : 20) });
+  });
+
+  // --------------------------------------------------------------- 433Bingo
+  // REST recovery/history endpoints; live state and actions travel over the
+  // `/bingo` Socket.IO namespace (see src/bingo/socket.ts).
+  router.get("/bingo/state", requireAuth, async (req, res) => {
+    const session = getSessionUser(res);
+    const stake = Number(req.query.stake ?? 10);
+    if (!isBingoStake(stake)) throw new AppError("VALIDATION", "stake must be 10 or 20");
+    res.json({
+      state: bingoEngine.getRoundState(stake, session.id),
+      serverNow: Date.now(),
+    });
+  });
+
+  router.get("/bingo/history", requireAuth, async (req, res) => {
+    const session = getSessionUser(res);
+    const limit = Number(req.query.limit ?? 30);
+    res.json({ rows: await listBingoHistory(db, session.id, Number.isFinite(limit) ? limit : 30) });
   });
 
   // --------------------------------------------------------------- bot bridge

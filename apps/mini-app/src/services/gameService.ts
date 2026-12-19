@@ -24,7 +24,7 @@ export interface MockPlayer {
 }
 
 export interface RoundWinner {
-  kind: "you" | "bot";
+  kind: "you" | "other";
   name: string;
   cartela: number | null;
   pattern: string;
@@ -60,20 +60,30 @@ export interface ClaimResult {
   reason?: string;
 }
 
+/** Server-side notification that is not tied to a specific action ack. */
+export interface ServiceNotice {
+  code: string;
+  message: string;
+}
+
 export interface GameService {
   getState(): RoundState;
   subscribe(listener: (state: RoundState) => void): () => void;
-  /** Choose the stake for the next round. */
+  /** Authoritative wallet balance pushed by the backend (buy-in/win/refund). */
+  subscribeWallet(listener: (balance: number) => void): () => void;
+  /** Connection problems and asynchronous server notices. */
+  subscribeNotices(listener: (notice: ServiceNotice) => void): () => void;
+  /** Choose the stake table (Play 10 / Play 20) to watch and play. */
   setStake(stake: Stake): void;
   /** Select (or clear with null) the user's cartela while registration is open. */
   selectCartela(cartela: number | null): void;
-  /** Re-sync cartela availability (mock: a few more players grab cartelas). */
+  /** Re-sync the latest cartela availability / round snapshot. */
   refreshTaken(): void;
-  /** Claim Bingo on the user's joined cartela. */
-  claimBingo(pattern: string): ClaimResult;
+  /** Claim Bingo on the user's joined cartela (server-validated). */
+  claimBingo(pattern: string): Promise<ClaimResult>;
   /** Stop playing the current live round (the round itself keeps running). */
   leaveRound(): void;
-  /** Re-emit the current snapshot (Refresh button). */
+  /** Re-fetch the current snapshot (Refresh button). */
   sync(): void;
   dispose(): void;
 }
@@ -137,6 +147,8 @@ type Timer = ReturnType<typeof setTimeout> | null;
 export class MockGameService implements GameService {
   private state: RoundState;
   private listeners = new Set<(state: RoundState) => void>();
+  private walletListeners = new Set<(balance: number) => void>();
+  private noticeListeners = new Set<(notice: ServiceNotice) => void>();
   private registrationTimer: Timer = null;
   private callTimer: Timer = null;
   private botTimer: Timer = null;
@@ -178,10 +190,24 @@ export class MockGameService implements GameService {
     };
   }
 
+  subscribeWallet(listener: (balance: number) => void): () => void {
+    this.walletListeners.add(listener);
+    return () => {
+      this.walletListeners.delete(listener);
+    };
+  }
+
+  subscribeNotices(listener: (notice: ServiceNotice) => void): () => void {
+    this.noticeListeners.add(listener);
+    return () => {
+      this.noticeListeners.delete(listener);
+    };
+  }
+
   setStake(stake: Stake): void {
     if (stake !== 10 && stake !== 20) return;
     this.nextStake = stake;
-    if (this.state.phase === "registration" && this.state.stake !== stake) {
+    if (this.state.stake !== stake) {
       this.state = { ...this.state, stake };
       this.emit();
     }
@@ -221,7 +247,7 @@ export class MockGameService implements GameService {
     this.emit();
   }
 
-  claimBingo(pattern: string): ClaimResult {
+  async claimBingo(pattern: string): Promise<ClaimResult> {
     if (this.state.phase !== "live") {
       return { ok: false, reason: "This round is not live." };
     }
@@ -263,6 +289,8 @@ export class MockGameService implements GameService {
     this.disposed = true;
     this.clearTimers();
     this.listeners.clear();
+    this.walletListeners.clear();
+    this.noticeListeners.clear();
   }
 
   // ------------------------------------------------------------- internals
@@ -447,7 +475,7 @@ export class MockGameService implements GameService {
   private botClaims(bot: MockPlayer): void {
     if (this.state.phase !== "live") return;
     this.finishRound({
-      kind: "bot",
+      kind: "other",
       name: bot.name,
       cartela: bot.cartela,
       pattern: "Full House",

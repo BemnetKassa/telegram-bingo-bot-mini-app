@@ -7,6 +7,8 @@ import { createDb, type Db } from "./db";
 import { migrate } from "./db/migrations";
 import { AppError } from "./errors";
 import { GameEngine } from "./game/engine";
+import { BingoEngine } from "./game/bingoEngine";
+import { attachBingo } from "./bingo/socket";
 import { createApiRouter } from "./routes";
 import { attachSockets } from "./socket";
 
@@ -16,6 +18,7 @@ export interface AppInstance {
   io: IOServer;
   db: Db;
   engine: GameEngine;
+  bingoEngine: BingoEngine;
   config: AppConfig;
   close(): Promise<void>;
 }
@@ -25,6 +28,7 @@ export async function createApp(config: AppConfig, opts: { memoryDb?: boolean } 
   await migrate(db);
 
   const engine = new GameEngine(db, config);
+  const bingoEngine = new BingoEngine(db, config);
   const app = express();
   app.disable("x-powered-by");
 
@@ -40,7 +44,7 @@ export async function createApp(config: AppConfig, opts: { memoryDb?: boolean } 
   app.get("/health", (_req, res) => {
     res.json({ ok: true, uptime: process.uptime() });
   });
-  app.use("/api", createApiRouter(db, config, engine));
+  app.use("/api", createApiRouter(db, config, engine, bingoEngine));
 
   app.use((_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found" } });
@@ -66,10 +70,13 @@ export async function createApp(config: AppConfig, opts: { memoryDb?: boolean } 
     serveClient: false,
   });
   attachSockets(io, engine, config);
+  attachBingo(io, bingoEngine, db, config);
   await engine.start();
+  await bingoEngine.start();
 
   const close = async (): Promise<void> => {
     engine.stop();
+    bingoEngine.stop();
     await new Promise<void>((resolve) => io.close(() => resolve()));
     if (server.listening) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -77,5 +84,5 @@ export async function createApp(config: AppConfig, opts: { memoryDb?: boolean } 
     await db.close();
   };
 
-  return { app, server, io, db, engine, config, close };
+  return { app, server, io, db, engine, bingoEngine, config, close };
 }

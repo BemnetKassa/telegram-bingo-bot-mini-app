@@ -1,12 +1,20 @@
 import { randomUUID } from "node:crypto";
 import {
   BALL_MAX,
+  BINGO_STAKES,
   CARTELA_COUNT,
   findWinningPatterns,
   generateCartela,
   isFullHouse,
   marksFromCalled,
+  type BingoActionResult,
   type BingoCard,
+  type BingoClaimResult,
+  type BingoPhase,
+  type BingoPlayerView,
+  type BingoRoundState,
+  type BingoStake,
+  type BingoWinnerView,
 } from "@bingo/shared";
 import type { AppConfig } from "../config";
 import type { Db } from "../db/types";
@@ -26,55 +34,6 @@ import { moveCoins } from "../services/wallet";
  * credited with idempotency keys, and an interrupted round is cancelled and
  * refunded on the next boot.
  */
-
-export type BingoStake = 10 | 20;
-export const BINGO_STAKES: readonly BingoStake[] = [10, 20];
-export type BingoPhase = "registration" | "live" | "finished";
-
-export interface BingoPlayerView {
-  id: string;
-  name: string;
-  cartela: number;
-  isYou: boolean;
-}
-
-export interface BingoWinnerView {
-  kind: "you" | "other";
-  name: string;
-  cartela: number | null;
-  pattern: string;
-  prize: number;
-}
-
-/** Personalized snapshot sent to one player for one stake table. */
-export interface BingoRoundState {
-  roundNo: number;
-  gameId: string;
-  phase: BingoPhase;
-  stake: BingoStake;
-  registrationEndsAt: number;
-  liveStartedAt: number | null;
-  finishedAt: number | null;
-  called: number[];
-  /** Cartela number -> holder name for every cartela NOT held by the viewer. */
-  takenCartelas: Record<number, string>;
-  players: BingoPlayerView[];
-  /** Viewer's reserved/joined cartela, or null when watching. */
-  playerCartela: number | null;
-  derash: number;
-  winner: BingoWinnerView | null;
-}
-
-export interface BingoActionResult {
-  ok: boolean;
-  reason?: string;
-  code?: string;
-}
-
-export interface BingoClaimResult extends BingoActionResult {
-  prize?: number;
-  pattern?: string;
-}
 
 export interface BingoEngineHooks {
   /** Broadcast personalized snapshots for one stake table to its watchers. */
@@ -213,6 +172,10 @@ export class BingoEngine {
     if (this.running) return;
     this.running = true;
     await this.recoverInterruptedRounds();
+
+    // Make sure freshly generated round codes never collide with historical rows.
+    const existingCodes = await this.db.query<{ code: string }>("SELECT code FROM bingo_rounds");
+    for (const row of existingCodes.rows) this.usedCodes.add(row.code);
 
     for (const stake of BINGO_STAKES) {
       const maxRow = await this.db.query<{ max: number | string | null }>(
@@ -570,68 +533,83 @@ export class BingoEngine {
     table.finishedAt = finishedAt;
     table.winner = winner;
     const called = [...table.called];
-    const walletUpdates: { userId: string; balance: number }[] = [];
+    let walletUpdates: { userId: string; balance: number }[] = [];
+    let settled = false;
 
-    try {
-      await this.db.transaction(async (tx) => {
-        const now = new Date(finishedAt);
-        await tx.query(
-          `UPDATE bingo_rounds
-           SET phase = 'finished', finished_at = $1, called_numbers = $2, derash = $3,
-               winner_user_id = $4, winner_name = $5, winner_cartela = $6, winner_pattern = $7, winner_prize = $8
-           WHERE id = $9`,
-          [
-            now,
-            called,
-            table.derash,
-            winner?.userId ?? null,
-            winner?.name ?? null,
-            winner?.cartela ?? null,
-            winner?.pattern ?? null,
-            winner?.prize ?? 0,
-            table.roundId,
-          ],
-        );
-
-        // Finalize every entry that is still active.
-        await tx.query(
-          "UPDATE bingo_entries SET status = 'lost', finished_at = $1 WHERE round_id = $2 AND status = 'joined'",
-          [now, table.roundId],
-        );
-
-        if (winner && winner.userId) {
+    // The ledger writes are idempotent, so a transient database error can be
+    // retried safely without paying a winner twice.
+    for (let attempt = 1; attempt <= 3 && !settled; attempt += 1) {
+      const pending: { userId: string; balance: number }[] = [];
+      try {
+        await this.db.transaction(async (tx) => {
+          const now = new Date(finishedAt);
           await tx.query(
-            "UPDATE bingo_entries SET status = 'won', prize = $1, pattern = $2, finished_at = $3 WHERE round_id = $4 AND user_id = $5",
-            [winner.prize, winner.pattern, now, table.roundId, winner.userId],
+            `UPDATE bingo_rounds
+             SET phase = 'finished', finished_at = $1, called_numbers = $2, derash = $3,
+                 winner_user_id = $4, winner_name = $5, winner_cartela = $6, winner_pattern = $7, winner_prize = $8
+             WHERE id = $9`,
+            [
+              now,
+              called,
+              table.derash,
+              winner?.userId ?? null,
+              winner?.name ?? null,
+              winner?.cartela ?? null,
+              winner?.pattern ?? null,
+              winner?.prize ?? 0,
+              table.roundId,
+            ],
           );
-          const move = await moveCoins(tx, {
-            userId: winner.userId,
-            type: winner.pattern === "Full House" ? "full_house_win" : "line_win",
-            amount: winner.prize,
-            idempotencyKey: `bingo:${table.roundId}:win`,
-            gameId: table.roundId,
-            metadata: { code: table.code, cartela: winner.cartela, pattern: winner.pattern },
-          });
-          walletUpdates.push({ userId: winner.userId, balance: move.balance });
-        } else {
-          // Nobody claimed (e.g. 75 balls exhausted without a full house): refund the players who were still in.
-          for (const player of table.players) {
-            if (table.leftUserIds.has(player.userId)) continue;
+
+          // Finalize every entry that is still active.
+          await tx.query(
+            "UPDATE bingo_entries SET status = 'lost', finished_at = $1 WHERE round_id = $2 AND status = 'joined'",
+            [now, table.roundId],
+          );
+
+          if (winner && winner.userId) {
+            await tx.query(
+              "UPDATE bingo_entries SET status = 'won', prize = $1, pattern = $2, finished_at = $3 WHERE round_id = $4 AND user_id = $5",
+              [winner.prize, winner.pattern, now, table.roundId, winner.userId],
+            );
             const move = await moveCoins(tx, {
-              userId: player.userId,
-              type: "refund",
-              amount: table.stake,
-              idempotencyKey: `bingo:${table.roundId}:refund:${player.userId}`,
+              userId: winner.userId,
+              type: winner.pattern === "Full House" ? "full_house_win" : "line_win",
+              amount: winner.prize,
+              idempotencyKey: `bingo:${table.roundId}:win`,
               gameId: table.roundId,
-              metadata: { code: table.code, reason: "no_winner" },
+              metadata: { code: table.code, cartela: winner.cartela, pattern: winner.pattern },
             });
-            walletUpdates.push({ userId: player.userId, balance: move.balance });
+            pending.push({ userId: winner.userId, balance: move.balance });
+          } else {
+            // Nobody claimed: refund the players who were still in the round.
+            for (const player of table.players) {
+              if (table.leftUserIds.has(player.userId)) continue;
+              const move = await moveCoins(tx, {
+                userId: player.userId,
+                type: "refund",
+                amount: table.stake,
+                idempotencyKey: `bingo:${table.roundId}:refund:${player.userId}`,
+                gameId: table.roundId,
+                metadata: { code: table.code, reason: "no_winner" },
+              });
+              pending.push({ userId: player.userId, balance: move.balance });
+            }
           }
+        });
+        walletUpdates = pending;
+        settled = true;
+      } catch (err) {
+        console.error(`[bingo] settlement attempt ${attempt} failed`, table.roundId, err);
+        if (attempt < 3) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 150 * attempt);
+            timer.unref?.();
+          });
         }
-      });
-    } catch (err) {
-      console.error("[bingo] settlement failed", table.roundId, err);
+      }
     }
+    if (!settled) console.error("[bingo] settlement failed permanently", table.roundId);
 
     if (!this.running) return { winner };
 
