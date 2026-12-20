@@ -38,3 +38,40 @@ services:
         value: "100"
       - key: MIN_GAMES_FOR_WITHDRAW
         value: "10"
+
+  # Telegram bot in webhook mode (free web service — Render has no free background workers).
+  # The service name sets its URL: https://bingo-bot.onrender.com
+  - type: web
+    name: bingo-bot
+    runtime: node
+    plan: free
+    region: ohio
+    rootDir: .
+    buildCommand: npm ci --include=dev && npm run build -w @bingo/bot
+    startCommand: npm run start -w @bingo/bot
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: BOT_TOKEN
+        sync: false
+      - key: BOT_USERNAME
+        value: PlayBingoWithUsbot
+      - key: MINI_APP_URL
+        value: https://telegram-bingo-bot-mini-app.vercel.app
+      - key: API_BASE_URL
+        value: https://telegram-bingo-bot-mini-app.onrender.com
+      - key: BOT_WEBHOOK_URL
+        value: https://bingo-bot.onrender.com
+      - key: BOT_WEBHOOK_SECRET
+        generateValue: true
+      - key: SUPPORT_CHAT_ID
+        sync: false
+      - key: SUPPORT_CONTACT
+        value: "@PlayBingoWithUsbot"
+      - key: ADMIN_USERNAME
+        value: PlayBingoWithUsbot
+      - key: TELEBIRR_NUMBER
+        value: "0900000000"
+      - key: CBEBIRR_NUMBER
+        value: "1000000000000"

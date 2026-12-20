@@ -53,7 +53,8 @@ export function loadBotConfig(env: NodeJS.ProcessEnv = process.env): BotConfig {
     } catch {
       throw new Error("BOT_WEBHOOK_URL must be a valid absolute URL");
     }
-    const port = Number(trimEnv(env.BOT_WEBHOOK_PORT) || "3001");
+    // Prefer BOT_WEBHOOK_PORT, then the platform-injected PORT (e.g. Render), then the local default.
+    const port = Number(trimEnv(env.BOT_WEBHOOK_PORT) || trimEnv(env.PORT) || "3001");
     if (!Number.isInteger(port) || port <= 0 || port > 65535) {
       throw new Error("BOT_WEBHOOK_PORT must be a valid TCP port");
     }
