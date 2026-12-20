@@ -1,0 +1,40 @@
+# Render Blueprint for the Bingo API (free tier).
+# In Render: New -> Blueprint -> pick this repo, then fill in the `sync: false` values.
+services:
+  - type: web
+    name: bingo-api
+    runtime: node
+    plan: free
+    region: ohio # closest to your Neon database (us-east-2)
+    rootDir: .
+    buildCommand: npm ci --include=dev && npm run build -w @bingo/api
+    startCommand: npm run start -w @bingo/api
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: BOT_USERNAME
+        value: PlayBingoWithUsbot
+      - key: CORS_ORIGIN
+        sync: false
+      - key: ADMIN_TELEGRAM_IDS
+        sync: false
+      - key: TELEGRAM_INITDATA_MAX_AGE_SECONDS
+        value: "86400"
+      - key: STARTING_GRANT
+        value: "500"
+      - key: DAILY_BONUS
+        value: "100"
+      - key: REFERRAL_BONUS
+        value: "100"
+      - key: MIN_GAMES_FOR_WITHDRAW
+        value: "10"

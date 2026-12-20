@@ -11,6 +11,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "build": "npm run build --workspaces --if-present",
+    "start": "npm run start -w @bingo/api",
     "dev:api": "npm run dev -w @bingo/api",
     "dev:bot": "npm run dev -w @bingo/bot",
     "dev:mini-app": "npm run dev -w @bingo/mini-app"
