@@ -210,6 +210,15 @@ export function IconGift(props: IconProps) {
   );
 }
 
+export function IconShield(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 3.2 5 6v5.5c0 4.3 2.9 7.5 7 9.3 4.1-1.8 7-5 7-9.3V6l-7-2.8Z" />
+      <path d="m9.2 12 2 2 3.6-4" />
+    </Svg>
+  );
+}
+
 export function IconLogout(props: IconProps) {
   return (
     <Svg {...props}>

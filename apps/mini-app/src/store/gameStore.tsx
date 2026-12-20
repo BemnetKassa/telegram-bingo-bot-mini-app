@@ -15,7 +15,7 @@ import {
 import { formatNumber } from "../utils/format";
 import { getWebApp, haptic } from "../lib/telegram";
 
-export type TabKey = "game" | "history" | "wallet" | "profile";
+export type TabKey = "game" | "history" | "wallet" | "profile" | "admin";
 export type GameView = "lobby" | "cartela" | "live";
 export type ToastTone = "info" | "success" | "error";
 
@@ -27,6 +27,8 @@ export interface ProfileInfo {
   username?: string | null;
   photoUrl?: string | null;
   demo?: boolean;
+  /** True when the backend reports the admin role for this player. */
+  isAdmin?: boolean;
 }
 
 export interface Toast {

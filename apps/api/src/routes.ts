@@ -19,6 +19,7 @@ import {
   countFinishedGames,
   createPaymentRequest,
   findPaymentRequestByPrefix,
+  getPaymentRequest,
   listPaymentRequests,
   normalizeEthiopianPhone,
   rejectPaymentRequest,
@@ -471,7 +472,9 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
 
   router.get("/admin/audit", requireAuth, async (req, res) => {
     const session = getSessionUser(res);
-    if (session.role !== "admin") throw new AppError("FORBIDDEN", "Admin access required", 403);
+    if (session.role !== "admin" && !config.adminIds.includes(session.telegramId)) {
+      throw new AppError("FORBIDDEN", "Admin access required", 403);
+    }
     const limit = Math.min(Math.max(1, Number(req.query.limit ?? 50) || 50), 200);
     const rows = await db.query<{ id: string; admin_user_id: string; action: string; target_user_id: string | null; payload: unknown; created_at: Date | string }>(
       "SELECT id, admin_user_id, action, target_user_id, payload, created_at FROM admin_audit_logs ORDER BY created_at DESC LIMIT $1",
@@ -487,6 +490,55 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
         createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
       })),
     });
+  });
+
+  // Admin Mini App endpoints (authenticated admin session, no bot token needed).
+  const requireAdminSession = (res: Response): SessionUser => {
+    const session = getSessionUser(res);
+    if (session.role !== "admin" && !config.adminIds.includes(session.telegramId)) {
+      throw new AppError("FORBIDDEN", "Admin access required", 403);
+    }
+    return session;
+  };
+
+  router.get("/admin/payments", requireAuth, async (req, res) => {
+    requireAdminSession(res);
+    const status = typeof req.query.status === "string" && ["pending", "approved", "rejected"].includes(req.query.status)
+      ? (req.query.status as "pending" | "approved" | "rejected")
+      : "pending";
+    const requests = await listPaymentRequests(db, { status, limit: 50 });
+    res.json({ requests });
+  });
+
+  router.post("/admin/payments/:id/approve", requireAuth, actionLimiter, async (req, res) => {
+    const session = requireAdminSession(res);
+    const requestId = String(req.params.id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(requestId)) throw new AppError("VALIDATION", "Invalid payment request id");
+    const row = await getPaymentRequest(db, requestId);
+    if (!row) throw new AppError("NOT_FOUND", "Payment request not found", 404);
+    const reviewed = await approvePaymentRequest(db, requestId, session.id);
+    await db.query(
+      `INSERT INTO admin_audit_logs (id, admin_user_id, action, target_user_id, payload, created_at)
+       VALUES ($1, $2, 'payment_approve', $3, $4, $5)`,
+      [randomUUID(), session.id, row.user_id, JSON.stringify({ requestId: row.id, kind: row.kind, amount: row.amount }), new Date()],
+    );
+    res.json(reviewed);
+  });
+
+  router.post("/admin/payments/:id/reject", requireAuth, actionLimiter, async (req, res) => {
+    const session = requireAdminSession(res);
+    const requestId = String(req.params.id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(requestId)) throw new AppError("VALIDATION", "Invalid payment request id");
+    const body = parse(z.object({ reason: z.string().max(300).optional() }), req.body ?? {});
+    const row = await getPaymentRequest(db, requestId);
+    if (!row) throw new AppError("NOT_FOUND", "Payment request not found", 404);
+    const reviewed = await rejectPaymentRequest(db, requestId, session.id, body.reason?.trim() || null);
+    await db.query(
+      `INSERT INTO admin_audit_logs (id, admin_user_id, action, target_user_id, payload, created_at)
+       VALUES ($1, $2, 'payment_reject', $3, $4, $5)`,
+      [randomUUID(), session.id, row.user_id, JSON.stringify({ requestId: row.id, kind: row.kind, amount: row.amount, reason: body.reason?.trim() || null }), new Date()],
+    );
+    res.json({ request: reviewed });
   });
 
   return router;

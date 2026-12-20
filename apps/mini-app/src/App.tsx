@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MeResponse } from "@bingo/shared";
-import { api, ApiError, createHttpAccount, type LoginResponse } from "./lib/api";
+import { api, ApiError, createAdminApi, createHttpAccount, type AdminApi, type LoginResponse } from "./lib/api";
 import { getWebApp, hasTelegramInitData, initTelegramUi } from "./lib/telegram";
 import { SocketGameService } from "./services/socketGameService";
 import { GameProvider, useGame, type ProfileInfo, type ToastTone } from "./store/gameStore";
@@ -10,6 +10,7 @@ import { LiveGameScreen } from "./screens/LiveGameScreen";
 import { HistoryScreen } from "./screens/HistoryScreen";
 import { WalletScreen } from "./screens/WalletScreen";
 import { ProfileScreen } from "./screens/ProfileScreen";
+import { AdminScreen } from "./screens/AdminScreen";
 import { BottomNav } from "./components/BottomNav";
 import { RulesModal } from "./components/RulesModal";
 import { IconHelp } from "./components/Icons";
@@ -29,6 +30,7 @@ function profileFromUser(user: MeResponse["user"], demo = false): ProfileInfo {
     username: user.username,
     photoUrl: getWebApp()?.initDataUnsafe?.user?.photo_url ?? null,
     demo,
+    isAdmin: user.role === "admin",
   };
 }
 
@@ -57,7 +59,7 @@ function ToastView() {
   );
 }
 
-function Shell() {
+function Shell({ adminApi }: { adminApi: AdminApi }) {
   const { state } = useGame();
   const live = state.tab === "game" && state.view === "live";
 
@@ -73,6 +75,7 @@ function Shell() {
         {state.tab === "history" && <HistoryScreen />}
         {state.tab === "wallet" && <WalletScreen />}
         {state.tab === "profile" && <ProfileScreen />}
+        {state.tab === "admin" && state.profile.isAdmin && <AdminScreen api={adminApi} />}
       </main>
       {!live && <BottomNav />}
       <RulesModal />
@@ -197,6 +200,7 @@ export default function App() {
     return {
       service: new SocketGameService({ token: session.token }),
       account: createHttpAccount(session.token),
+      admin: createAdminApi(session.token),
     };
   }, [session]);
 
@@ -230,7 +234,7 @@ export default function App() {
           service={live.service}
           account={live.account}
         >
-          <Shell />
+          <Shell adminApi={live.admin} />
         </GameProvider>
       )}
     </>

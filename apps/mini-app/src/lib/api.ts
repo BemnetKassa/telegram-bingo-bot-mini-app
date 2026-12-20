@@ -93,6 +93,65 @@ export function createHttpAccount(token: string): AccountApi {
   };
 }
 
+export interface AdminPaymentRequestView extends PaymentRequestView {
+  telegramId?: number;
+  firstName?: string;
+  username?: string | null;
+}
+
+export interface AdminAuditRow {
+  id: string;
+  adminUserId: string;
+  action: string;
+  targetUserId: string | null;
+  payload: unknown;
+  createdAt: string;
+}
+
+export interface AdminAdjustInput {
+  targetUserId?: string;
+  targetTelegramId?: number;
+  amount: number;
+  reason: string;
+  idempotencyKey: string;
+}
+
+export interface AdminAdjustResult {
+  userId: string;
+  balance: number;
+  duplicate: boolean;
+}
+
+/** Admin-only endpoints (the API enforces the admin role). */
+export interface AdminApi {
+  payments(status?: PaymentRequestView["status"]): Promise<AdminPaymentRequestView[]>;
+  approvePayment(id: string): Promise<{ request: PaymentRequestView; balance: number }>;
+  rejectPayment(id: string, reason?: string): Promise<{ request: PaymentRequestView }>;
+  adjust(input: AdminAdjustInput): Promise<AdminAdjustResult>;
+  audit(limit?: number): Promise<AdminAuditRow[]>;
+}
+
+export function createAdminApi(token: string): AdminApi {
+  return {
+    payments: async (status = "pending") =>
+      (await request<{ requests: AdminPaymentRequestView[] }>(`/api/admin/payments?status=${encodeURIComponent(status)}`, { token })).requests,
+    approvePayment: (id) =>
+      request<{ request: PaymentRequestView; balance: number }>(`/api/admin/payments/${encodeURIComponent(id)}/approve`, {
+        method: "POST",
+        token,
+      }),
+    rejectPayment: (id, reason) =>
+      request<{ request: PaymentRequestView }>(`/api/admin/payments/${encodeURIComponent(id)}/reject`, {
+        method: "POST",
+        body: reason ? { reason } : {},
+        token,
+      }),
+    adjust: (input) => request<AdminAdjustResult>("/api/admin/adjust", { method: "POST", body: input, token }),
+    audit: async (limit = 15) =>
+      (await request<{ rows: AdminAuditRow[] }>(`/api/admin/audit?limit=${limit}`, { token })).rows,
+  };
+}
+
 export const api = {
   config: () => request<PublicConfig>("/api/config"),
   loginWithTelegram: (initData: string, startParam?: string) =>

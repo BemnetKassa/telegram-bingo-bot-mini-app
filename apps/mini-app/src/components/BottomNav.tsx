@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import { useGame, type TabKey } from "../store/gameStore";
-import { IconGame, IconHistory, IconUser, IconWallet, type IconProps } from "./Icons";
+import { IconGame, IconHistory, IconShield, IconUser, IconWallet, type IconProps } from "./Icons";
 
 const TABS: ReadonlyArray<{ key: TabKey; label: string; Icon: ComponentType<IconProps> }> = [
   { key: "game", label: "Game", Icon: IconGame },
@@ -9,16 +9,26 @@ const TABS: ReadonlyArray<{ key: TabKey; label: string; Icon: ComponentType<Icon
   { key: "profile", label: "Profile", Icon: IconUser },
 ];
 
+const ADMIN_TAB: { key: TabKey; label: string; Icon: ComponentType<IconProps> } = {
+  key: "admin",
+  label: "Admin",
+  Icon: IconShield,
+};
+
 export function BottomNav() {
   const { state, store } = useGame();
+  const tabs = state.profile.isAdmin ? [...TABS, ADMIN_TAB] : TABS;
 
   return (
     <nav
       aria-label="Main navigation"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-amber-300/10 bg-[#0c1226]/92 backdrop-blur-xl"
     >
-      <div className="mx-auto grid w-full max-w-md grid-cols-4 px-3 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1.5">
-        {TABS.map(({ key, label, Icon }) => {
+      <div
+        className="mx-auto grid w-full max-w-md px-3 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1.5"
+        style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
+      >
+        {tabs.map(({ key, label, Icon }) => {
           const active = state.tab === key;
           return (
             <button
