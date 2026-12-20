@@ -15,7 +15,7 @@ import {
 } from "../components/Icons";
 
 const AM_WATCHING_MESSAGE =
-  "የዚህ ዙር ጨዋታ ተጀምሯል። አዲስ ዙር እስኪጀምር እዚህ ይጠብቁ።";
+  "የዚህ ዙር ጨዋታ ተጀምሯል። አዲስ ዙር እስከጀመር ይዘጋጁ።";
 
 export function LiveGameScreen() {
   const { state, store } = useGame();
