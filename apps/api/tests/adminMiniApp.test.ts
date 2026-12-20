@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { ADMIN_TELEGRAM_ID, createTestApp, login, TEST_BOT_TOKEN } from "./helpers";
 import type { AppInstance } from "../src/app";
@@ -11,7 +11,23 @@ describe("admin Mini App endpoints", () => {
   let playerToken: string;
   const playerTelegramId = 820001;
 
+  const fetchMock = vi.fn(async () => ({ ok: true, status: 200, text: async () => "" }) as Response);
+
+  function notificationsTo(telegramId: number): Array<{ chat_id: number; text: string }> {
+    return fetchMock.mock.calls
+      .map((call) => {
+        const init = (call as unknown as [string, RequestInit])[1];
+        try {
+          return JSON.parse(String(init?.body ?? "{}")) as { chat_id: number; text: string };
+        } catch {
+          return null;
+        }
+      })
+      .filter((body): body is { chat_id: number; text: string } => Boolean(body) && body!.chat_id === telegramId);
+  }
+
   beforeAll(async () => {
+    vi.stubGlobal("fetch", fetchMock);
     instance = await createTestApp();
     adminToken = (await login(instance, ADMIN_TELEGRAM_ID, { firstName: "Admin" })).token;
     await login(instance, playerTelegramId, { firstName: "Player" });
@@ -25,6 +41,7 @@ describe("admin Mini App endpoints", () => {
 
   afterAll(async () => {
     await instance.close();
+    vi.unstubAllGlobals();
   });
 
   it("rejects non-admin sessions", async () => {
@@ -58,6 +75,9 @@ describe("admin Mini App endpoints", () => {
     expect(approve.status).toBe(200);
     expect(approve.body.request.status).toBe("approved");
 
+    // The player receives a Telegram confirmation when the deposit is approved.
+    expect(notificationsTo(playerTelegramId).some((n) => n.text.includes("deposit of 80 Birr"))).toBe(true);
+
     const again = await request(instance.app)
       .post(`/api/admin/payments/${requestId}/approve`)
       .set("Authorization", `Bearer ${adminToken}`)
@@ -85,6 +105,7 @@ describe("admin Mini App endpoints", () => {
       .send({ reason: "Reference not found" });
     expect(reject.status).toBe(200);
     expect(reject.body.request).toMatchObject({ status: "rejected", note: "Reference not found" });
+    expect(notificationsTo(playerTelegramId).some((n) => n.text.includes("Reason: Reference not found"))).toBe(true);
   });
 
   it("lets an admin adjust a player balance by Telegram ID", async () => {

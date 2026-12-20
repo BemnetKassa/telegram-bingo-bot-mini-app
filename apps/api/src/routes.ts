@@ -13,6 +13,7 @@ import { loginOrRegister } from "./services/users";
 import { claimDailyBonus } from "./services/bonus";
 import { getBalance, listLedger } from "./services/wallet";
 import { adminAdjustBalance } from "./services/admin";
+import { notifyPaymentDecision } from "./services/notifications";
 import { getLeaderboard, getUserHistory } from "./services/stats";
 import {
   approvePaymentRequest,
@@ -522,6 +523,19 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
        VALUES ($1, $2, 'payment_approve', $3, $4, $5)`,
       [randomUUID(), session.id, row.user_id, JSON.stringify({ requestId: row.id, kind: row.kind, amount: row.amount }), new Date()],
     );
+    const target = await db.query<{ telegram_id: string | number; language: string | null }>(
+      "SELECT telegram_id, language FROM users WHERE id = $1",
+      [row.user_id],
+    );
+    if (target.rows[0]) {
+      await notifyPaymentDecision(config, {
+        telegramId: Number(target.rows[0].telegram_id),
+        language: target.rows[0].language,
+        kind: row.kind,
+        decision: "approved",
+        amount: Number(row.amount),
+      });
+    }
     res.json(reviewed);
   });
 
@@ -533,11 +547,26 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
     const row = await getPaymentRequest(db, requestId);
     if (!row) throw new AppError("NOT_FOUND", "Payment request not found", 404);
     const reviewed = await rejectPaymentRequest(db, requestId, session.id, body.reason?.trim() || null);
+    const reason = body.reason?.trim() || null;
     await db.query(
       `INSERT INTO admin_audit_logs (id, admin_user_id, action, target_user_id, payload, created_at)
        VALUES ($1, $2, 'payment_reject', $3, $4, $5)`,
-      [randomUUID(), session.id, row.user_id, JSON.stringify({ requestId: row.id, kind: row.kind, amount: row.amount, reason: body.reason?.trim() || null }), new Date()],
+      [randomUUID(), session.id, row.user_id, JSON.stringify({ requestId: row.id, kind: row.kind, amount: row.amount, reason }), new Date()],
     );
+    const target = await db.query<{ telegram_id: string | number; language: string | null }>(
+      "SELECT telegram_id, language FROM users WHERE id = $1",
+      [row.user_id],
+    );
+    if (target.rows[0]) {
+      await notifyPaymentDecision(config, {
+        telegramId: Number(target.rows[0].telegram_id),
+        language: target.rows[0].language,
+        kind: row.kind,
+        decision: "rejected",
+        amount: Number(row.amount),
+        reason,
+      });
+    }
     res.json({ request: reviewed });
   });
 
