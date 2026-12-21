@@ -202,4 +202,49 @@ describe("phone registration, deposits and withdrawals", () => {
     expect(after.body.balance).toBe(400);
     expect(after.body.entries[0]).toMatchObject({ type: "withdrawal", amount: -100, balanceAfter: 400 });
   });
+
+  it("counts finished 433Bingo rounds (not legacy rooms) toward the withdrawal requirement", async () => {
+    const telegramId = 810007;
+    await registerFromBot(instance, telegramId, "BingoPlayer");
+    await registerPhone(instance, telegramId, "0944444444");
+    const user = await instance.db.query<{ id: string }>("SELECT id FROM users WHERE telegram_id = $1", [telegramId]);
+    const userId = user.rows[0].id;
+
+    const insertRound = async (opts: { roundNo: number; code: string; status: string; winnerName?: string | null }) => {
+      const roundId = randomUUID();
+      await instance.db.query(
+        `INSERT INTO bingo_rounds (id, code, stake, round_no, phase, registration_ends_at, finished_at, winner_name)
+         VALUES ($1, $2, 10, $3, 'finished', now(), now(), $4)`,
+        [roundId, opts.code, opts.roundNo, opts.winnerName ?? null],
+      );
+      await instance.db.query(
+        `INSERT INTO bingo_entries (round_id, user_id, cartela, stake, status, prize, pattern, joined_at, finished_at)
+         VALUES ($1, $2, 1, 10, $3, 0, NULL, now(), now())`,
+        [roundId, userId, opts.status],
+      );
+    };
+
+    // Two completed rounds count.
+    await insertRound({ roundNo: 9001, code: "T-9001", status: "lost" });
+    await insertRound({ roundNo: 9002, code: "T-9002", status: "won" });
+    // A round the player left early and a cancelled round do not count.
+    await insertRound({ roundNo: 9003, code: "T-9003", status: "left" });
+    await insertRound({ roundNo: 9004, code: "T-9004", status: "lost", winnerName: "Round cancelled" });
+
+    const profile = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
+    expect(profile.body.gamesPlayed).toBe(2);
+
+    // With 2 counted games the withdrawal is still locked.
+    const locked = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 50 });
+    expect(locked.status).toBe(400);
+    expect(locked.body.error.code).toBe("WITHDRAW_LOCKED");
+
+    // 8 more completed rounds unlock it.
+    for (let i = 0; i < 8; i += 1) {
+      await insertRound({ roundNo: 9100 + i, code: `T-${9100 + i}`, status: "lost" });
+    }
+    const created = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 50 });
+    expect(created.status).toBe(200);
+    expect(created.body.request).toMatchObject({ kind: "withdrawal", status: "pending" });
+  });
 });

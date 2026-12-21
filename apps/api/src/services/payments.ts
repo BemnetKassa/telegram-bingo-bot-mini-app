@@ -31,7 +31,11 @@ export async function getUserPaymentInfo(db: Db, userId: string): Promise<UserPa
   }>(
     `SELECT u.id, u.telegram_id, u.phone, u.first_name, u.username,
             (SELECT COUNT(*) FROM game_players gp JOIN games g ON g.id = gp.game_id
-              WHERE gp.user_id = u.id AND g.status = 'finished') AS games_played
+              WHERE gp.user_id = u.id AND g.status = 'finished')
+            + (SELECT COUNT(*) FROM bingo_entries be JOIN bingo_rounds br ON br.id = be.round_id
+                WHERE be.user_id = u.id AND br.phase = 'finished'
+                  AND be.status IN ('won', 'lost')
+                  AND COALESCE(br.winner_name, '') <> 'Round cancelled') AS games_played
        FROM users u WHERE u.id = $1`,
     [userId],
   );
@@ -49,8 +53,13 @@ export async function getUserPaymentInfo(db: Db, userId: string): Promise<UserPa
 
 export async function countFinishedGames(db: Db, userId: string): Promise<number> {
   const res = await db.query<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM game_players gp JOIN games g ON g.id = gp.game_id
-      WHERE gp.user_id = $1 AND g.status = 'finished'`,
+    `SELECT
+       (SELECT COUNT(*) FROM game_players gp JOIN games g ON g.id = gp.game_id
+         WHERE gp.user_id = $1 AND g.status = 'finished')
+       + (SELECT COUNT(*) FROM bingo_entries be JOIN bingo_rounds br ON br.id = be.round_id
+           WHERE be.user_id = $1 AND br.phase = 'finished'
+             AND be.status IN ('won', 'lost')
+             AND COALESCE(br.winner_name, '') <> 'Round cancelled') AS n`,
     [userId],
   );
   return Number(res.rows[0]?.n ?? 0);
