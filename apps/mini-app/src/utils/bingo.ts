@@ -9,6 +9,7 @@ export {
   BOARD_SIZE,
   CARTELA_COUNT,
   FREE_MARK,
+  MAX_CARTELAS_PER_PLAYER,
   WIN_PATTERNS,
   applyCalledNumbers,
   ballLabel,

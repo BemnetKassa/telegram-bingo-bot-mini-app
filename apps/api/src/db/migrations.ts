@@ -208,10 +208,22 @@ CREATE TABLE IF NOT EXISTS bingo_entries (
 CREATE INDEX IF NOT EXISTS bingo_entries_user_idx ON bingo_entries (user_id, joined_at DESC);
 `;
 
+const BINGO433_RULES_SQL = `
+-- 600-cartela pool (numbered 1..600).
+ALTER TABLE bingo_entries DROP CONSTRAINT IF EXISTS bingo_entries_cartela_check;
+ALTER TABLE bingo_entries ADD CONSTRAINT bingo_entries_cartela_check CHECK (cartela BETWEEN 1 AND 600);
+
+-- A player may hold up to two cartelas per round, so the entry identity is
+-- (round, player, cartela) instead of (round, player).
+ALTER TABLE bingo_entries DROP CONSTRAINT IF EXISTS bingo_entries_pkey;
+ALTER TABLE bingo_entries ADD PRIMARY KEY (round_id, user_id, cartela);
+`;
+
 export const migrations: Migration[] = [
   { id: "001_init", sql: INIT_SQL },
   { id: "002_phone_and_payments", sql: PAYMENTS_SQL },
   { id: "003_bingo433", sql: BINGO433_SQL },
+  { id: "004_bingo433_rules", sql: BINGO433_RULES_SQL },
 ];
 
 export async function migrate(db: Db): Promise<void> {

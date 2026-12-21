@@ -27,7 +27,7 @@ const userChannel = (userId: string) => `user:${userId}`;
  * Socket.IO gateway for 433Bingo on the `/bingo` namespace.
  *
  * - Authenticates the handshake with the same session JWT as the REST API.
- * - A socket "watches" one stake table at a time (Play 10 or Play 20).
+ * - A socket "watches" the 10 ETB stake table.
  * - Every state change is pushed as a personalized snapshot (own cartela,
  *   taken cartelas by others, called balls, winner, phase).
  * - Wallet balance changes (buy-in debit, win credit, refund) are pushed to
@@ -100,8 +100,8 @@ export function attachBingo(
       try {
         const stake = payload?.stake;
         if (!isBingoStake(stake)) {
-          const result: BingoActionResult = { ok: false, code: "INVALID_STAKE", reason: "Choose Play 10 or Play 20." };
-          notify(socket, { code: "INVALID_STAKE", message: "Choose Play 10 or Play 20." });
+          const result: BingoActionResult = { ok: false, code: "INVALID_STAKE", reason: "Only the 10 ETB table is available." };
+          notify(socket, { code: "INVALID_STAKE", message: "Only the 10 ETB table is available." });
           reply(ack, result);
           return;
         }
@@ -167,7 +167,8 @@ export function attachBingo(
           return;
         }
         const pattern = typeof payload?.pattern === "string" ? payload.pattern : undefined;
-        const result = await engine.claimBingo(user.id, stake, pattern);
+        const cartela = typeof payload?.cartela === "number" && Number.isInteger(payload.cartela) ? payload.cartela : undefined;
+        const result = await engine.claimBingo(user.id, stake, pattern, cartela);
         // Success/failure is delivered through the ack (and the state broadcast).
         reply(ack, result);
       } catch (err) {

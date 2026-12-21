@@ -231,7 +231,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
   router.get("/bingo/state", requireAuth, async (req, res) => {
     const session = getSessionUser(res);
     const stake = Number(req.query.stake ?? 10);
-    if (!isBingoStake(stake)) throw new AppError("VALIDATION", "stake must be 10 or 20");
+    if (!isBingoStake(stake)) throw new AppError("VALIDATION", "stake must be 10");
     res.json({
       state: bingoEngine.getRoundState(stake, session.id),
       serverNow: Date.now(),
@@ -340,14 +340,24 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
     res.json({ ok: true, phone });
   });
 
-  const paymentRequestSchema = z.object({
-    telegramId: z.number().int().positive(),
-    kind: z.enum(["deposit", "withdrawal"]),
-    method: z.enum(["telebirr", "cbebirr", "manual"]),
-    amount: z.number().int().positive(),
-    phone: z.string().max(20).optional(),
-    reference: z.string().max(120).optional(),
-  });
+  const paymentRequestSchema = z
+    .object({
+      telegramId: z.number().int().positive(),
+      kind: z.enum(["deposit", "withdrawal"]),
+      method: z.enum(["telebirr", "cbebirr", "manual"]),
+      amount: z.number().int().positive(),
+      phone: z.string().max(20).optional(),
+      reference: z.string().max(120).optional(),
+    })
+    .superRefine((value, ctx) => {
+      if (value.kind === "deposit" && value.method !== "telebirr") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["method"],
+          message: "Deposits are supported via Telebirr only",
+        });
+      }
+    });
 
   router.post("/bot/payment-request", actionLimiter, requireBotToken, async (req, res) => {
     const body = parse(paymentRequestSchema, req.body);

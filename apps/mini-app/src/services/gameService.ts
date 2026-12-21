@@ -1,8 +1,8 @@
 import {
   CARTELA_COUNT,
+  MAX_CARTELAS_PER_PLAYER,
   findWinningPatterns,
   generateCartela,
-  isFullHouse,
   marksFromCalled,
   type BingoCard,
 } from "../utils/bingo";
@@ -13,7 +13,7 @@ import {
  * (map server events onto the same RoundState snapshots).
  */
 
-export type Stake = 10 | 20;
+export type Stake = 10;
 export type RoundPhase = "registration" | "live" | "finished";
 
 export interface MockPlayer {
@@ -41,14 +41,16 @@ export interface RoundState {
   registrationEndsAt: number;
   liveStartedAt: number | null;
   finishedAt: number | null;
+  /** Epoch ms when the next registration window opens after a finished round. */
+  nextRoundAt: number | null;
   /** Called balls, in call order (1..75). */
   called: number[];
-  /** Cartela number -> bot player name for cartelas taken by other players. */
+  /** Cartela number -> holder name for cartelas taken by other players. */
   botCartelas: Record<number, string>;
   players: MockPlayer[];
-  /** The current user's joined cartela for this round, if any. */
-  playerCartela: number | null;
-  /** Prize pool: stake x players in the live round. */
+  /** The current user's joined cartelas for this round (up to two). */
+  playerCartelas: number[];
+  /** Prize pool: stake x cartelas in the live round. */
   derash: number;
   winner: RoundWinner | null;
 }
@@ -73,14 +75,14 @@ export interface GameService {
   subscribeWallet(listener: (balance: number) => void): () => void;
   /** Connection problems and asynchronous server notices. */
   subscribeNotices(listener: (notice: ServiceNotice) => void): () => void;
-  /** Choose the stake table (Play 10 / Play 20) to watch and play. */
+  /** Choose the 10 ETB stake table to watch and play. */
   setStake(stake: Stake): void;
-  /** Select (or clear with null) the user's cartela while registration is open. */
+  /** Select (or clear with null) the user's cartelas while registration is open. */
   selectCartela(cartela: number | null): void;
   /** Re-sync the latest cartela availability / round snapshot. */
   refreshTaken(): void;
-  /** Claim Bingo on the user's joined cartela (server-validated). */
-  claimBingo(pattern: string): Promise<ClaimResult>;
+  /** Claim Bingo on one of the user's joined cartelas (server-validated). */
+  claimBingo(pattern: string, cartela?: number): Promise<ClaimResult>;
   /** Stop playing the current live round (the round itself keeps running). */
   leaveRound(): void;
   /** Re-fetch the current snapshot (Refresh button). */
@@ -93,43 +95,16 @@ export interface MockGameOptions {
   callMinMs?: number;
   callMaxMs?: number;
   finishedMs?: number;
-  /** Delay between a bot completing a full house and its Bingo claim. */
+  /** Delay between a bot completing a line and its Bingo claim. */
   botFinishedMs?: number;
   rng?: () => number;
   now?: () => number;
 }
 
 const BOT_NAMES = [
-  "Abebe",
-  "Sara",
-  "Dawit",
-  "Hanna",
-  "Yonas",
-  "Marta",
-  "Kalkidan",
-  "Bereket",
-  "Selam",
-  "Nahom",
-  "Meron",
-  "Henok",
-  "Tsion",
-  "Samuel",
-  "Bethel",
-  "Ermias",
-  "Lidya",
-  "Biniam",
-  "Eden",
-  "Fikru",
-  "Genet",
-  "Robel",
-  "Mahlet",
-  "Tewodros",
-  "Rahel",
-  "Dagmawi",
-  "Tigist",
-  "Yared",
-  "Mulu",
-  "Kidist",
+  "Abebe", "Sara", "Dawit", "Hanna", "Yonas", "Marta", "Kalkidan", "Bereket", "Selam", "Nahom",
+  "Meron", "Henok", "Tsion", "Samuel", "Bethel", "Ermias", "Lidya", "Biniam", "Eden", "Fikru",
+  "Genet", "Robel", "Mahlet", "Tewodros", "Rahel", "Dagmawi", "Tigist", "Yared", "Mulu", "Kidist",
 ];
 
 const ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -205,7 +180,7 @@ export class MockGameService implements GameService {
   }
 
   setStake(stake: Stake): void {
-    if (stake !== 10 && stake !== 20) return;
+    if (stake !== 10) return;
     this.nextStake = stake;
     if (this.state.stake !== stake) {
       this.state = { ...this.state, stake };
@@ -215,12 +190,23 @@ export class MockGameService implements GameService {
 
   selectCartela(cartela: number | null): void {
     if (this.state.phase !== "registration") return;
-    if (cartela !== null) {
-      if (!Number.isInteger(cartela) || cartela < 1 || cartela > CARTELA_COUNT) return;
-      if (this.state.botCartelas[cartela]) return;
+    if (cartela === null) {
+      if (this.state.playerCartelas.length === 0) return;
+      this.state = { ...this.state, playerCartelas: [] };
+      this.emit();
+      return;
     }
-    if (this.state.playerCartela === cartela) return;
-    this.state = { ...this.state, playerCartela: cartela };
+    if (!Number.isInteger(cartela) || cartela < 1 || cartela > CARTELA_COUNT) return;
+
+    const current = this.state.playerCartelas;
+    if (current.includes(cartela)) {
+      this.state = { ...this.state, playerCartelas: current.filter((c) => c !== cartela) };
+      this.emit();
+      return;
+    }
+    if (this.state.botCartelas[cartela]) return;
+    if (current.length >= MAX_CARTELAS_PER_PLAYER) return;
+    this.state = { ...this.state, playerCartelas: [...current, cartela] };
     this.emit();
   }
 
@@ -233,7 +219,7 @@ export class MockGameService implements GameService {
     const botCartelas: Record<number, string> = { ...this.state.botCartelas };
     const free: number[] = [];
     for (let n = 1; n <= CARTELA_COUNT; n += 1) {
-      if (!botCartelas[n] && n !== this.state.playerCartela) free.push(n);
+      if (!botCartelas[n] && !this.state.playerCartelas.includes(n)) free.push(n);
     }
     const add = Math.min(free.length, 2 + Math.floor(this.rng() * 4));
     for (let i = 0; i < add; i += 1) {
@@ -247,25 +233,34 @@ export class MockGameService implements GameService {
     this.emit();
   }
 
-  async claimBingo(pattern: string): Promise<ClaimResult> {
+  async claimBingo(pattern: string, cartela?: number): Promise<ClaimResult> {
     if (this.state.phase !== "live") {
       return { ok: false, reason: "This round is not live." };
     }
-    const cartela = this.state.playerCartela;
-    if (cartela === null) {
+    const owned = this.state.playerCartelas;
+    if (owned.length === 0) {
       return { ok: false, reason: "You are watching this round." };
     }
-    const card = this.cardFor(cartela);
-    const patterns = findWinningPatterns(marksFromCalled(card, this.state.called));
-    if (patterns.length === 0) {
-      return { ok: false, reason: "No winning pattern on your card yet." };
+    const candidates = cartela !== undefined && owned.includes(cartela) ? [cartela] : owned;
+    let winningCartela: number | null = null;
+    let winningPatterns: ReturnType<typeof findWinningPatterns> = [];
+    for (const c of candidates) {
+      const patterns = findWinningPatterns(marksFromCalled(this.cardFor(c), this.state.called));
+      if (patterns.length > 0) {
+        winningCartela = c;
+        winningPatterns = patterns;
+        break;
+      }
     }
-    const matched = patterns.find((p) => p.label === pattern) ?? patterns[0];
+    if (winningCartela === null) {
+      return { ok: false, reason: "No completed line on your card yet." };
+    }
+    const matched = winningPatterns.find((p) => p.label === pattern) ?? winningPatterns[0];
     const prize = this.state.derash;
     this.finishRound({
       kind: "you",
       name: "You",
-      cartela,
+      cartela: winningCartela,
       pattern: matched.label,
       prize,
     });
@@ -274,8 +269,8 @@ export class MockGameService implements GameService {
 
   leaveRound(): void {
     if (this.state.phase === "live" || this.state.phase === "finished") {
-      if (this.state.playerCartela !== null) {
-        this.state = { ...this.state, playerCartela: null };
+      if (this.state.playerCartelas.length > 0) {
+        this.state = { ...this.state, playerCartelas: [] };
         this.emit();
       }
     }
@@ -304,10 +299,11 @@ export class MockGameService implements GameService {
       registrationEndsAt: this.now(),
       liveStartedAt: null,
       finishedAt: null,
+      nextRoundAt: null,
       called: [],
       botCartelas: {},
       players: [],
-      playerCartela: null,
+      playerCartelas: [],
       derash: 0,
       winner: null,
     };
@@ -377,10 +373,11 @@ export class MockGameService implements GameService {
       registrationEndsAt: now + this.registrationMs,
       liveStartedAt: null,
       finishedAt: null,
+      nextRoundAt: null,
       called: [],
       botCartelas: this.pickBotCartelas(),
       players: [],
-      playerCartela: null,
+      playerCartelas: [],
       derash: 0,
       winner: null,
     };
@@ -401,11 +398,11 @@ export class MockGameService implements GameService {
       cartela: Number(cartela),
       isYou: false,
     }));
-    if (this.state.playerCartela !== null) {
+    for (const cartela of this.state.playerCartelas) {
       players.push({
-        id: "you",
+        id: `you-${cartela}`,
         name: "You",
-        cartela: this.state.playerCartela,
+        cartela,
         isYou: true,
       });
     }
@@ -413,6 +410,7 @@ export class MockGameService implements GameService {
       ...this.state,
       phase: "live",
       liveStartedAt: now,
+      nextRoundAt: null,
       called: [],
       players,
       derash: this.state.stake * players.length,
@@ -451,11 +449,11 @@ export class MockGameService implements GameService {
     this.emit();
 
     if (!this.botTimer) {
-      const botWinner = this.findBotWithFullHouse(calledSet);
-      if (botWinner) {
+      const claimed = this.findBotWithLine(calledSet);
+      if (claimed) {
         this.botTimer = setTimeout(() => {
           this.botTimer = null;
-          this.botClaims(botWinner);
+          this.botClaims(claimed.player, claimed.pattern);
         }, this.botFinishedMs);
       }
     }
@@ -463,32 +461,34 @@ export class MockGameService implements GameService {
     this.scheduleNextCall();
   }
 
-  private findBotWithFullHouse(called: ReadonlySet<number>): MockPlayer | null {
+  private findBotWithLine(called: ReadonlySet<number>): { player: MockPlayer; pattern: string } | null {
     for (const player of this.state.players) {
       if (player.isYou) continue;
-      const marks = marksFromCalled(this.cardFor(player.cartela), called);
-      if (isFullHouse(marks)) return player;
+      const patterns = findWinningPatterns(marksFromCalled(this.cardFor(player.cartela), called));
+      if (patterns.length > 0) return { player, pattern: patterns[0].label };
     }
     return null;
   }
 
-  private botClaims(bot: MockPlayer): void {
+  private botClaims(bot: MockPlayer, pattern: string): void {
     if (this.state.phase !== "live") return;
     this.finishRound({
       kind: "other",
       name: bot.name,
       cartela: bot.cartela,
-      pattern: "Full House",
+      pattern,
       prize: this.state.derash,
     });
   }
 
   private finishRound(winner: RoundWinner | null): void {
     this.clearTimers();
+    const now = this.now();
     this.state = {
       ...this.state,
       phase: "finished",
-      finishedAt: this.now(),
+      finishedAt: now,
+      nextRoundAt: now + this.finishedMs,
       winner,
     };
     this.emit();

@@ -159,7 +159,7 @@ const SUPPORT_PENDING_TTL_MS = 30 * 60 * 1000;
 
 type PendingAction =
   | { kind: "register"; at: number }
-  | { kind: "deposit_amount"; method: "telebirr" | "cbebirr"; at: number }
+  | { kind: "deposit_amount"; method: "telebirr"; at: number }
   | { kind: "withdraw_amount"; at: number };
 
 function isFresh(at: number, ttl = PENDING_TTL_MS): boolean {
@@ -372,19 +372,17 @@ export function createBot(config: BotConfig): Telegraf {
       await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
       return;
     }
+    // Telebirr is the only supported deposit method.
     await ctx.reply(m.depositTitle, {
       parse_mode: "HTML",
-      ...Markup.inlineKeyboard([
-        [Markup.button.callback(m.methodLabels.telebirr, "deposit:telebirr"), Markup.button.callback(m.methodLabels.cbebirr, "deposit:cbebirr")],
-      ]),
+      ...Markup.inlineKeyboard([[Markup.button.callback(m.methodLabels.telebirr, "deposit:telebirr")]]),
       link_preview_options: { is_disabled: true },
     });
   });
 
-  bot.action(/^deposit:(telebirr|cbebirr)$/, async (ctx) => {
+  bot.action("deposit:telebirr", async (ctx) => {
     const from = ctx.from;
     if (!from) return;
-    const method = ctx.match[1] as "telebirr" | "cbebirr";
     await ctx.answerCbQuery();
     const profile = await profileFor(from.id);
     const m = messages[langFor(profile, ctx)];
@@ -392,7 +390,8 @@ export function createBot(config: BotConfig): Telegraf {
       await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
       return;
     }
-    const account = method === "telebirr" ? config.telebirrNumber : config.cbebirrNumber;
+    const method = "telebirr" as const;
+    const account = config.telebirrNumber;
     const methodLabel = m.methodLabels[method];
     if (!account) {
       await ctx.reply(m.depositNoAccount(methodLabel), { parse_mode: "HTML", ...backToMenuKeyboard(m) });

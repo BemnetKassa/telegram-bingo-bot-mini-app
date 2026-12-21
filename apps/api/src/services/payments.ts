@@ -32,7 +32,7 @@ export async function getUserPaymentInfo(db: Db, userId: string): Promise<UserPa
     `SELECT u.id, u.telegram_id, u.phone, u.first_name, u.username,
             (SELECT COUNT(*) FROM game_players gp JOIN games g ON g.id = gp.game_id
               WHERE gp.user_id = u.id AND g.status = 'finished')
-            + (SELECT COUNT(*) FROM bingo_entries be JOIN bingo_rounds br ON br.id = be.round_id
+            + (SELECT COUNT(DISTINCT be.round_id) FROM bingo_entries be JOIN bingo_rounds br ON br.id = be.round_id
                 WHERE be.user_id = u.id AND br.phase = 'finished'
                   AND be.status IN ('won', 'lost')
                   AND COALESCE(br.winner_name, '') <> 'Round cancelled') AS games_played
@@ -56,7 +56,7 @@ export async function countFinishedGames(db: Db, userId: string): Promise<number
     `SELECT
        (SELECT COUNT(*) FROM game_players gp JOIN games g ON g.id = gp.game_id
          WHERE gp.user_id = $1 AND g.status = 'finished')
-       + (SELECT COUNT(*) FROM bingo_entries be JOIN bingo_rounds br ON br.id = be.round_id
+       + (SELECT COUNT(DISTINCT be.round_id) FROM bingo_entries be JOIN bingo_rounds br ON br.id = be.round_id
            WHERE be.user_id = $1 AND br.phase = 'finished'
              AND be.status IN ('won', 'lost')
              AND COALESCE(br.winner_name, '') <> 'Round cancelled') AS n`,
@@ -130,6 +130,9 @@ export interface CreatePaymentInput {
  * up front, then paid out manually.
  */
 export async function createPaymentRequest(db: Db, config: AppConfig, input: CreatePaymentInput): Promise<PaymentRequestView> {
+  if (input.kind === "deposit" && input.method !== "telebirr") {
+    throw new AppError("VALIDATION", "Deposits are supported via Telebirr only");
+  }
   if (!Number.isInteger(input.amount) || input.amount <= 0) {
     throw new AppError("VALIDATION", "Amount must be a positive whole number");
   }

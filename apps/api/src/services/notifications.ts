@@ -23,8 +23,8 @@ export function paymentDecisionMessage(
   if (kind === "deposit") {
     if (decision === "approved") {
       return en
-        ? `✅ Your deposit of ${formatted} Birr was confirmed and your coins were credited.`
-        : `✅ የ${formatted} ብር ማስገቢያዎ ተረጋግጧል። ሳንቲሞቹ ወደ ቦርሳዎ ተጨምረዋል።`;
+        ? `✅ Your deposit of ${formatted} ETB via Telebirr was confirmed and your balance was credited.`
+        : `✅ የ${formatted} ብር በቴሌብር ማስገቢያዎ ተረጋግጧል። ወደ ቦርሳዎ ተጨምሯል።`;
     }
     return en
       ? `❌ Your deposit request was rejected.${reason ? `\nReason: ${reason}` : ""}`
@@ -33,8 +33,8 @@ export function paymentDecisionMessage(
 
   if (decision === "approved") {
     return en
-      ? `✅ Your withdrawal of ${formatted} coins was approved.`
-      : `✅ የ${formatted} ሳንቲም ማውጣት ጥያቄዎ ተፈቅዷል።`;
+      ? `✅ Your withdrawal of ${formatted} ETB was approved.`
+      : `✅ የ${formatted} ብር ማውጣት ጥያቄዎ ተፈቅዷል።`;
   }
   return en
     ? `❌ Your withdrawal request was rejected.${reason ? `\nReason: ${reason}` : ""}`

@@ -21,7 +21,7 @@ const envSchema = z.object({
   JWT_TTL_SECONDS: z.coerce.number().int().positive().default(60 * 60 * 24 * 7),
   TELEGRAM_INITDATA_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(86400),
   ADMIN_TELEGRAM_IDS: z.string().default(""),
-  STARTING_GRANT: z.coerce.number().int().nonnegative().default(500),
+  STARTING_GRANT: z.coerce.number().int().nonnegative().default(10),
   DAILY_BONUS: z.coerce.number().int().positive().default(100),
   REFERRAL_BONUS: z.coerce.number().int().nonnegative().default(100),
   MIN_GAMES_FOR_WITHDRAW: z.coerce.number().int().nonnegative().default(10),
