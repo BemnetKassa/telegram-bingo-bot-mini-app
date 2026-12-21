@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useGame } from "../store/gameStore";
-import { formatNumber } from "../utils/format";
+import { formatEtb } from "../utils/format";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { IconSparkles, IconVolume, IconVolumeOff } from "../components/Icons";
 
@@ -83,7 +83,7 @@ export function ProfileScreen() {
       <section className="mt-3 grid grid-cols-3 gap-2">
         <MiniStat label="Played" value={String(finished.length)} accent="text-cyan-300" />
         <MiniStat label="Wins" value={String(wins)} accent="text-emerald-300" />
-        <MiniStat label="Total Won" value={formatNumber(totalWon)} accent="text-amber-300" />
+        <MiniStat label="Total Won" value={formatEtb(totalWon)} accent="text-amber-300" />
       </section>
 
       <section className="mt-3 rounded-3xl glass p-2">
@@ -115,7 +115,7 @@ export function ProfileScreen() {
         <p className="gold-text mt-2 text-sm font-black">433Bingo</p>
         <p className="mt-1 text-[10px] text-white/40">Mini App v1.0.0 • Live server</p>
         <p className="mt-2 text-[10px] leading-relaxed text-white/35">
-          Playable inside Telegram. Coins, deposits and withdrawals are for demo play only.
+          Playable inside Telegram. ETB balances, deposits and withdrawals are for demo play only.
         </p>
       </section>
     </div>

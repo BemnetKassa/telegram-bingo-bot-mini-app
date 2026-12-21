@@ -13,7 +13,7 @@ export function testConfig(env: Record<string, string> = {}) {
     NODE_ENV: "test",
     BOT_TOKEN: TEST_BOT_TOKEN,
     JWT_SECRET: "test-secret-please-change",
-    STARTING_GRANT: "500",
+    STARTING_GRANT: "10",
     DAILY_BONUS: "100",
     REFERRAL_BONUS: "100",
     ADMIN_TELEGRAM_IDS: String(ADMIN_TELEGRAM_ID),

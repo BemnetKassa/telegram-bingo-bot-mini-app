@@ -1,5 +1,5 @@
 import { useGame } from "../store/gameStore";
-import { formatDateTime, formatNumber } from "../utils/format";
+import { formatDateTime, formatEtb, formatNumber } from "../utils/format";
 import type { PaymentRequestView } from "../lib/api";
 import { IconCoin, IconGift, IconRefresh, IconWallet } from "../components/Icons";
 
@@ -67,7 +67,7 @@ export function WalletScreen() {
             </p>
             <p className="mt-1 text-3xl font-black tabular-nums text-white">
               {formatNumber(state.balance)}{" "}
-              <span className="text-sm font-bold text-white/45">coins</span>
+              <span className="text-sm font-bold text-white/45">ETB</span>
             </p>
           </div>
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-orange-400 text-[#2a1600] shadow-lg shadow-orange-900/30">
@@ -75,7 +75,7 @@ export function WalletScreen() {
           </span>
         </div>
         <p className="mt-2 text-[10px] leading-relaxed text-white/45">
-          One balance for Play 10 and Play 20. Your stake is deducted when a round goes live and Bingo
+          One ETB balance for the 10 ETB table. Your stake is deducted when a round goes live and Bingo
           winnings are credited back instantly.
         </p>
       </section>
@@ -107,8 +107,8 @@ export function WalletScreen() {
         </button>
       </section>
       <p className="mt-2 px-1 text-[10px] leading-relaxed text-white/40">
-        Deposits and withdrawals are handled in the Telegram bot menu (Telebirr / CBE Birr). Your balance
-        updates here once a request is approved.
+        Deposits are Telebirr-only and handled in the Telegram bot menu. Withdrawals are reviewed there
+        too. Your balance updates here once a request is approved.
       </p>
 
       {/* Payment requests */}
@@ -131,7 +131,7 @@ export function WalletScreen() {
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <span className="text-xs font-black tabular-nums text-white/85">
-                    {formatNumber(payment.amount)}
+                    {formatEtb(payment.amount)}
                   </span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[9px] font-black uppercase tracking-wide ring-1 ${STATUS_STYLES[payment.status]}`}
@@ -178,7 +178,7 @@ export function WalletScreen() {
         )}
       </section>
 
-      <p className="mt-4 text-center text-[10px] text-white/30">Demo coins only — no real money is involved.</p>
+      <p className="mt-4 text-center text-[10px] text-white/30">Demo ETB only — no real money is involved.</p>
     </div>
   );
 }

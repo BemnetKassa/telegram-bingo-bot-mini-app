@@ -90,7 +90,7 @@ describe("multiplayer game engine over Socket.IO", () => {
     // Player's balance and ledger are consistent with the result.
     await new Promise((r) => setTimeout(r, 50));
     const me = await request(app.app).get("/api/me").set("Authorization", `Bearer ${player.token}`).expect(200);
-    expect(me.body.balance).toBe(500 - 10 + result.myPayout);
+    expect(me.body.balance).toBe(10 - 10 + result.myPayout);
     const ledger = await request(app.app).get("/api/wallet/ledger").set("Authorization", `Bearer ${player.token}`).expect(200);
     const types = ledger.body.entries.map((e: { type: string }) => e.type);
     expect(types).toContain("signup_grant");
@@ -161,8 +161,8 @@ describe("multiplayer game engine over Socket.IO", () => {
     await new Promise((r) => setTimeout(r, 100));
 
     const referrerMe = await request(app.app).get("/api/me").set("Authorization", `Bearer ${referrer.token}`).expect(200);
-    // 500 signup grant + 100 referral bonus (no other games for the referrer).
-    expect(referrerMe.body.balance).toBe(600);
+    // 10 ETB signup grant + 100 ETB referral bonus (no other games for the referrer).
+    expect(referrerMe.body.balance).toBe(110);
     const ref = await app.db.query<{ status: string }>("SELECT status FROM referrals WHERE referee_id = $1", [referee.user.id]);
     expect(ref.rows[0].status).toBe("rewarded");
   }, 30000);
@@ -221,7 +221,7 @@ describe("admin + room endpoints", () => {
       .set("Authorization", `Bearer ${admin.token}`)
       .send({ targetTelegramId: 4001, amount: 40, reason: "test", idempotencyKey: "rooms-test" })
       .expect(200);
-    expect(adjust.body.balance).toBe(540);
-    expect(players.balance).toBe(500);
+    expect(adjust.body.balance).toBe(50);
+    expect(players.balance).toBe(10);
   });
 });

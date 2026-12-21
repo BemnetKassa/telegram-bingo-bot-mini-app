@@ -4,7 +4,6 @@ import type {
   BingoClaimResult,
   BingoNotice,
   BingoRoundState,
-  BingoStake,
   BingoStateEvent,
   BingoWalletEvent,
 } from "@bingo/shared";
@@ -50,10 +49,11 @@ export function blankRoundState(stake: Stake, now: number): RoundState {
     registrationEndsAt: now,
     liveStartedAt: null,
     finishedAt: null,
+    nextRoundAt: null,
     called: [],
     botCartelas: {},
     players: [],
-    playerCartela: null,
+    playerCartelas: [],
     derash: 0,
     winner: null,
   };
@@ -86,10 +86,11 @@ export function mapServerRound(src: BingoRoundState, clockSkewMs: number): Round
     registrationEndsAt: src.registrationEndsAt + clockSkewMs,
     liveStartedAt: src.liveStartedAt === null ? null : src.liveStartedAt + clockSkewMs,
     finishedAt: src.finishedAt === null ? null : src.finishedAt + clockSkewMs,
+    nextRoundAt: src.nextRoundAt === null ? null : src.nextRoundAt + clockSkewMs,
     called: [...src.called],
     botCartelas,
     players: src.players.map((p) => ({ ...p })),
-    playerCartela: src.playerCartela,
+    playerCartelas: [...src.playerCartelas],
     derash: src.derash,
     winner,
   };
@@ -119,7 +120,7 @@ interface PendingClaim {
  *
  * Reconnecting re-subscribes to the active stake table; the server replies
  * with a personalized snapshot, which is how reload/resume restores the
- * current round, the player's cartela, called balls and marks.
+ * current round, the player's cartelas, called balls and marks.
  */
 export class SocketGameService implements GameService {
   private readonly socket: BingoSocketLike;
@@ -180,7 +181,7 @@ export class SocketGameService implements GameService {
   }
 
   setStake(stake: Stake): void {
-    if (stake !== 10 && stake !== 20) return;
+    if (stake !== 10) return;
     if (stake === this.stake) return;
     this.stake = stake;
     this.state = this.cache.get(stake) ?? blankRoundState(stake, this.now());
@@ -205,7 +206,7 @@ export class SocketGameService implements GameService {
     this.emitAction("bingo:refresh", {});
   }
 
-  claimBingo(pattern: string): Promise<ClaimResult> {
+  claimBingo(pattern: string, cartela?: number): Promise<ClaimResult> {
     if (this.disposed) return Promise.resolve({ ok: false, reason: "The game connection is closed." });
     if (!this.socket.connected) {
       return Promise.resolve({ ok: false, reason: "You are offline. Reconnecting…" });
@@ -218,7 +219,8 @@ export class SocketGameService implements GameService {
         }
       }, CLAIM_TIMEOUT_MS);
       this.pendingClaims.set(id, { resolve, timer });
-      this.socket.emit("bingo:claim", { pattern }, (result: BingoClaimResult) => {
+      const payload = cartela === undefined ? { pattern } : { pattern, cartela };
+      this.socket.emit("bingo:claim", payload, (result: BingoClaimResult) => {
         const pending = this.pendingClaims.get(id);
         if (!pending) return;
         clearTimeout(pending.timer);

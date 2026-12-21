@@ -4,24 +4,24 @@ import { IconClose, IconPlay } from "./Icons";
 
 const RULES: ReadonlyArray<{ title: string; text: string }> = [
   {
-    title: "Pick your stake",
-    text: "Choose Play 10 or Play 20 coins on the Lobby. Your stake sets the cartela price and the Derash prize pool.",
+    title: "One 10 ETB table",
+    text: "Every round costs 10 ETB per cartela. Your stake feeds the Derash prize pool.",
   },
   {
-    title: "Choose a cartela",
-    text: "Before the countdown hits 0 s, tap an available number from the grid. Orange cartelas are already taken by other players; bright green is yours.",
+    title: "Pick up to 2 cartelas",
+    text: "Before the countdown hits 0 s, tap one or two available numbers from the grid. Orange cartelas are already taken by other players; bright green is yours. Each cartela costs 10 ETB (20 ETB for two).",
   },
   {
     title: "Mark your numbers",
     text: "When a ball is called, daub it on your 5x5 card. Keep Automatic on to daub called numbers for you, or switch it off to mark them by hand.",
   },
   {
-    title: "Claim Bingo",
-    text: "Complete any row, column, diagonal, or the four corners, then tap BINGO! to win the Derash. The round also ends if another player gets a full house first.",
+    title: "Complete one line to win",
+    text: "Complete any single row, column or diagonal (the FREE centre counts), then tap BINGO! to win the Derash. The first complete line wins the round.",
   },
   {
     title: "Watching is allowed",
-    text: "If a round is already in progress you can watch the board, wait for the next round, and join it with a cartela.",
+    text: "If a round is already in progress you can watch the board, wait for the next round, and join it with up to two cartelas.",
   },
 ];
 

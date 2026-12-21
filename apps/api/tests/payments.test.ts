@@ -98,11 +98,11 @@ describe("phone registration, deposits and withdrawals", () => {
     const created = await createRequest(instance, {
       telegramId: 810004,
       kind: "deposit",
-      method: "cbebirr",
+      method: "telebirr",
       amount: 75,
     });
     expect(created.status).toBe(200);
-    expect(created.body.request).toMatchObject({ kind: "deposit", method: "cbebirr", amount: 75, status: "pending" });
+    expect(created.body.request).toMatchObject({ kind: "deposit", method: "telebirr", amount: 75, status: "pending" });
     const requestId = created.body.request.id as string;
 
     const list = await request(instance.app)
@@ -122,7 +122,7 @@ describe("phone registration, deposits and withdrawals", () => {
       .set(botHeader)
       .send({ telegramId: ADMIN_TELEGRAM_ID, requestId: requestId.slice(0, 8) });
     expect(approve.status).toBe(200);
-    expect(approve.body).toMatchObject({ balance: 575, telegramId: 810004 });
+    expect(approve.body).toMatchObject({ balance: 85, telegramId: 810004 });
     expect(approve.body.request.status).toBe("approved");
 
     const replay = await request(instance.app)
@@ -132,8 +132,8 @@ describe("phone registration, deposits and withdrawals", () => {
     expect(replay.status).toBe(409);
 
     const profile = await request(instance.app).get("/api/bot/profile?telegramId=810004").set(botHeader);
-    expect(profile.body.balance).toBe(575);
-    expect(profile.body.entries[0]).toMatchObject({ type: "deposit", amount: 75, balanceAfter: 575 });
+    expect(profile.body.balance).toBe(85);
+    expect(profile.body.entries[0]).toMatchObject({ type: "deposit", amount: 75, balanceAfter: 85 });
 
     const audit = await instance.db.query<{ action: string }>("SELECT action FROM admin_audit_logs WHERE action = 'payment_approve'");
     expect(audit.rows).toHaveLength(1);
@@ -157,7 +157,24 @@ describe("phone registration, deposits and withdrawals", () => {
     expect(reject.body.request).toMatchObject({ status: "rejected", note: "No payment received" });
 
     const profile = await request(instance.app).get("/api/bot/profile?telegramId=810005").set(botHeader);
-    expect(profile.body.balance).toBe(500);
+    expect(profile.body.balance).toBe(10);
+  });
+
+  it("rejects CBE Birr and manual deposit requests", async () => {
+    await registerFromBot(instance, 810008, "OldMethod");
+    await registerPhone(instance, 810008, "0955555555");
+    for (const method of ["cbebirr", "manual"]) {
+      const res = await createRequest(instance, {
+        telegramId: 810008,
+        kind: "deposit",
+        method,
+        amount: 50,
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("VALIDATION");
+    }
+    const profile = await request(instance.app).get("/api/bot/profile?telegramId=810008").set(botHeader);
+    expect(profile.body.balance).toBe(10);
   });
 
   it("blocks withdrawals until 10 finished games are played, then allows a manual payout", async () => {
@@ -187,7 +204,7 @@ describe("phone registration, deposits and withdrawals", () => {
     expect(tooMuch.status).toBe(400);
     expect(tooMuch.body.error.code).toBe("INSUFFICIENT_FUNDS");
 
-    const created = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 100 });
+    const created = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 10 });
     expect(created.status).toBe(200);
     expect(created.body.request).toMatchObject({ kind: "withdrawal", status: "pending", phone: "+251933333333" });
 
@@ -196,11 +213,11 @@ describe("phone registration, deposits and withdrawals", () => {
       .set(botHeader)
       .send({ telegramId: ADMIN_TELEGRAM_ID, requestId: created.body.request.id });
     expect(approve.status).toBe(200);
-    expect(approve.body.balance).toBe(400);
+    expect(approve.body.balance).toBe(0);
 
     const after = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
-    expect(after.body.balance).toBe(400);
-    expect(after.body.entries[0]).toMatchObject({ type: "withdrawal", amount: -100, balanceAfter: 400 });
+    expect(after.body.balance).toBe(0);
+    expect(after.body.entries[0]).toMatchObject({ type: "withdrawal", amount: -10, balanceAfter: 0 });
   });
 
   it("counts finished 433Bingo rounds (not legacy rooms) toward the withdrawal requirement", async () => {
@@ -243,7 +260,7 @@ describe("phone registration, deposits and withdrawals", () => {
     for (let i = 0; i < 8; i += 1) {
       await insertRound({ roundNo: 9100 + i, code: `T-${9100 + i}`, status: "lost" });
     }
-    const created = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 50 });
+    const created = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 10 });
     expect(created.status).toBe(200);
     expect(created.body.request).toMatchObject({ kind: "withdrawal", status: "pending" });
   });

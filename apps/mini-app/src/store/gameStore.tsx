@@ -9,6 +9,7 @@ import {
   findWinningPatterns,
   generateCartela,
   marksFromCalled,
+  MAX_CARTELAS_PER_PLAYER,
   type BingoCard,
   type Marks,
 } from "../utils/bingo";
@@ -45,9 +46,13 @@ export interface GameStoreState {
   /** Authoritative wallet balance from the backend (used for every stake). */
   balance: number;
   stake: Stake;
-  selectedCartela: number | null;
-  /** The user's cartela for the current live/finished round (if playing). */
+  /** Cartelas selected (or reserved) in the current registration window, up to 2. */
+  selectedCartelas: number[];
+  /** Cartela currently shown on the live screen (one of round.playerCartelas). */
+  activeCartela: number | null;
+  /** The active cartela's 5x5 grid (null when watching). */
   card: BingoCard | null;
+  /** Marks for the active cartela. */
   marked: Marks;
   automatic: boolean;
   muted: boolean;
@@ -64,6 +69,8 @@ export interface GameStoreState {
   rulesOpen: boolean;
   toast: Toast | null;
   refreshing: boolean;
+  /** True when the player closed the winner modal for the current finished round. */
+  winnerDismissed: boolean;
 }
 
 const KEY_SETTINGS = "bingo433:settings:v1";
@@ -94,6 +101,10 @@ function readSettings(): { automatic: boolean; muted: boolean } {
   };
 }
 
+function sameCartelas(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
 export interface GameStoreOptions {
   profile: ProfileInfo;
   /** Starting balance from the login response (kept live by wallet pushes/API). */
@@ -117,6 +128,10 @@ export class GameStore {
   private historyReqSeq = 0;
   private claiming = false;
   private disposed = false;
+  /** Generated grids for every cartela the player holds in the current round. */
+  private cardsByCartela = new Map<number, BingoCard>();
+  /** Per-cartela marks so manual daubs on one cartela survive switching to the other. */
+  private marksByCartela = new Map<number, Marks>();
 
   constructor(opts: GameStoreOptions) {
     this.service = opts.service ?? createDefaultGameService();
@@ -128,17 +143,20 @@ export class GameStore {
     // (a live/finished round opens the live screen, a reservation opens the
     // cartela picker); otherwise wait for the first server snapshot.
     let view: GameView = "lobby";
+    let selectedCartelas: number[] = [];
+    let activeCartela: number | null = null;
     let card: BingoCard | null = null;
     let marked: Marks = createEmptyMarks();
-    let selectedCartela: number | null = null;
     if (round.roundNo > 0) {
       if (round.phase === "registration") {
-        selectedCartela = round.playerCartela;
-        if (selectedCartela !== null) view = "cartela";
+        selectedCartelas = [...round.playerCartelas];
+        if (selectedCartelas.length > 0) view = "cartela";
       } else {
         view = "live";
-        card = round.playerCartela !== null ? generateCartela(round.playerCartela) : null;
-        marked = card ? marksFromCalled(card, round.called) : createEmptyMarks();
+        const hydrated = this.hydrateLiveCards(round, false, null, settings.automatic);
+        activeCartela = hydrated.activeCartela;
+        card = hydrated.card;
+        marked = hydrated.marked;
       }
     }
 
@@ -149,7 +167,8 @@ export class GameStore {
       round,
       balance: Math.max(0, Math.round(Number.isFinite(opts.balance) ? opts.balance : 0)),
       stake: round.stake,
-      selectedCartela,
+      selectedCartelas,
+      activeCartela,
       card,
       marked,
       automatic: settings.automatic,
@@ -164,6 +183,7 @@ export class GameStore {
       rulesOpen: false,
       toast: null,
       refreshing: false,
+      winnerDismissed: false,
     };
 
     this.unsubscribeState = this.service.subscribe((next) => this.onRound(next));
@@ -202,6 +222,59 @@ export class GameStore {
     writeJson(KEY_SETTINGS, { automatic: this.state.automatic, muted: this.state.muted });
   }
 
+  // ------------------------------------------------------------ cartela cards
+
+  private clearLiveCards(): void {
+    this.cardsByCartela.clear();
+    this.marksByCartela.clear();
+  }
+
+  private cardFor(cartela: number): BingoCard {
+    let card = this.cardsByCartela.get(cartela);
+    if (!card) {
+      card = generateCartela(cartela);
+      this.cardsByCartela.set(cartela, card);
+    }
+    return card;
+  }
+
+  private marksFor(cartela: number): Marks {
+    let marks = this.marksByCartela.get(cartela);
+    if (!marks) {
+      marks = createEmptyMarks();
+      this.marksByCartela.set(cartela, marks);
+    }
+    return marks;
+  }
+
+  /**
+   * Build (or rebuild) grids and marks for every cartela the player holds in a
+   * live/finished round. `freshStart` means the round just began from
+   * registration: with Automatic off the player starts with an unmarked card.
+   */
+  private hydrateLiveCards(
+    round: RoundState,
+    freshStart: boolean,
+    prefer: number | null,
+    automatic: boolean,
+  ): { activeCartela: number | null; card: BingoCard | null; marked: Marks } {
+    this.clearLiveCards();
+    const owned = round.playerCartelas;
+    for (const cartela of owned) {
+      const card = generateCartela(cartela);
+      this.cardsByCartela.set(cartela, card);
+      const marked = automatic || !freshStart ? marksFromCalled(card, round.called) : createEmptyMarks();
+      this.marksByCartela.set(cartela, marked);
+    }
+    const activeCartela =
+      prefer !== null && owned.includes(prefer) ? prefer : (owned[0] ?? null);
+    return {
+      activeCartela,
+      card: activeCartela !== null ? this.cardFor(activeCartela) : null,
+      marked: activeCartela !== null ? this.marksFor(activeCartela) : createEmptyMarks(),
+    };
+  }
+
   // ------------------------------------------------------ service event sync
 
   private onRound(next: RoundState): void {
@@ -209,7 +282,15 @@ export class GameStore {
     if (next.roundNo <= 0) {
       // Blank placeholder while a stake table snapshot is still in flight.
       if (next.stake !== this.state.round.stake) {
-        this.set({ round: next, stake: next.stake, selectedCartela: null, card: null, marked: createEmptyMarks() });
+        this.clearLiveCards();
+        this.set({
+          round: next,
+          stake: next.stake,
+          selectedCartelas: [],
+          activeCartela: null,
+          card: null,
+          marked: createEmptyMarks(),
+        });
       } else {
         this.set({ round: next });
       }
@@ -236,30 +317,62 @@ export class GameStore {
     if (next.phase === "registration") {
       // Keep the optimistic selection in sync with the authoritative snapshot
       // (reverts a rejected/lost cartela race).
-      this.set({ round: next, selectedCartela: next.playerCartela });
+      this.set({ round: next, selectedCartelas: [...next.playerCartelas] });
       return;
     }
 
     if (next.phase === "live") {
-      let card = this.state.card;
-      let marked = this.state.marked;
-      const grew = next.called.length > prev.called.length;
-      const newCalls = grew ? next.called.slice(prev.called.length) : [];
+      const owned = next.playerCartelas;
+      const sameOwned = sameCartelas(prev.playerCartelas, owned);
 
-      if (next.playerCartela === null) {
-        card = null;
-        marked = createEmptyMarks();
+      if (!sameOwned) {
+        // The player left the round or ownership changed: drop stale grids.
+        for (const cartela of [...this.cardsByCartela.keys()]) {
+          if (!owned.includes(cartela)) {
+            this.cardsByCartela.delete(cartela);
+            this.marksByCartela.delete(cartela);
+          }
+        }
+        for (const cartela of owned) {
+          if (this.cardsByCartela.has(cartela)) continue;
+          const card = generateCartela(cartela);
+          this.cardsByCartela.set(cartela, card);
+          this.marksByCartela.set(cartela, marksFromCalled(card, next.called));
+        }
       } else {
-        if (!card || prev.playerCartela !== next.playerCartela) {
-          card = generateCartela(next.playerCartela);
-          marked = this.state.automatic ? marksFromCalled(card, next.called) : createEmptyMarks();
-        } else if (grew) {
-          if (this.state.automatic) marked = applyCalledNumbers(marked, card, newCalls);
-          const latest = newCalls[newCalls.length - 1];
-          if (latest !== undefined) announceBall(latest, this.state.muted);
+        for (const cartela of owned) {
+          if (!this.cardsByCartela.has(cartela)) {
+            const card = generateCartela(cartela);
+            this.cardsByCartela.set(cartela, card);
+            this.marksByCartela.set(cartela, marksFromCalled(card, next.called));
+          }
         }
       }
-      this.set({ round: next, card, marked });
+
+      const grew = next.called.length > prev.called.length;
+      const newCalls = grew ? next.called.slice(prev.called.length) : [];
+      if (grew && this.state.automatic) {
+        for (const cartela of owned) {
+          const card = this.cardFor(cartela);
+          const updated = applyCalledNumbers(this.marksFor(cartela), card, newCalls);
+          this.marksByCartela.set(cartela, updated);
+        }
+      }
+      if (grew && owned.length > 0) {
+        const latest = newCalls[newCalls.length - 1];
+        if (latest !== undefined) announceBall(latest, this.state.muted);
+      }
+
+      const activeCartela =
+        this.state.activeCartela !== null && owned.includes(this.state.activeCartela)
+          ? this.state.activeCartela
+          : (owned[0] ?? null);
+      this.set({
+        round: next,
+        activeCartela,
+        card: activeCartela !== null ? this.cardFor(activeCartela) : null,
+        marked: activeCartela !== null ? this.marksFor(activeCartela) : createEmptyMarks(),
+      });
       return;
     }
 
@@ -279,34 +392,30 @@ export class GameStore {
         // After a result pause the next registration window opens; take the
         // player back to cartela selection (or keep them on the lobby).
         view = currentView === "live" || currentView === "cartela" ? "cartela" : currentView;
-      } else if (next.playerCartela !== null) {
+      } else if (next.playerCartelas.length > 0) {
         view = "cartela";
       } else if (firstSnapshot || tableSwitch) {
         // Reload with no reservation -> lobby; a Play button press set the
         // view to cartela before switching tables, so preserve that intent.
         view = currentView === "cartela" ? "cartela" : "lobby";
       }
+      this.clearLiveCards();
       this.set({
         round: next,
         stake: next.stake,
         view,
-        selectedCartela: next.playerCartela,
+        selectedCartelas: [...next.playerCartelas],
+        activeCartela: null,
         card: null,
         marked: createEmptyMarks(),
+        winnerDismissed: false,
       });
       return;
     }
 
     // Live or finished round.
-    const card = next.playerCartela !== null ? generateCartela(next.playerCartela) : null;
     const freshStart = !firstSnapshot && !tableSwitch && prev.phase === "registration";
-    // Resume restores daubs from the called list; a fresh start respects the
-    // Automatic toggle (manual players begin with an empty card).
-    const marked = card
-      ? this.state.automatic || !freshStart
-        ? marksFromCalled(card, next.called)
-        : createEmptyMarks()
-      : createEmptyMarks();
+    const hydrated = this.hydrateLiveCards(next, freshStart, this.state.activeCartela, this.state.automatic);
 
     let view: GameView = currentView;
     if (firstSnapshot || tableSwitch) view = "live";
@@ -316,9 +425,11 @@ export class GameStore {
       round: next,
       stake: next.stake,
       view,
-      selectedCartela: null,
-      card,
-      marked,
+      selectedCartelas: [],
+      activeCartela: hydrated.activeCartela,
+      card: hydrated.card,
+      marked: hydrated.marked,
+      winnerDismissed: false,
     });
 
     if (next.phase === "finished" && prev.phase === "live") {
@@ -368,13 +479,18 @@ export class GameStore {
     this.set({ rulesOpen: false });
   };
 
-  /** Lobby -> stake chosen. Opens cartela selection, or live view if a round is on. */
+  dismissWinner = (): void => {
+    haptic("light");
+    this.set({ winnerDismissed: true });
+  };
+
+  /** Lobby -> 10 ETB table chosen. Opens cartela selection, or live view if a round is on. */
   play = (stake: Stake): void => {
     haptic("medium");
     primeAudio();
     if (this.state.balance < stake) {
       haptic("error");
-      this.showToast("Not enough coins — claim your daily bonus or deposit in the Wallet tab.", "error");
+      this.showToast("Not enough ETB — claim your daily bonus or deposit in the Wallet tab.", "error");
       this.set({ tab: "wallet" });
       void this.refreshWallet({ silent: true });
       return;
@@ -384,7 +500,7 @@ export class GameStore {
     if (activeStake !== stake) {
       // Set the intent first so the synchronous table-switch snapshot handler
       // opens the correct screen for the new stake.
-      this.set({ stake, tab: "game", view: "cartela", selectedCartela: null });
+      this.set({ stake, tab: "game", view: "cartela", selectedCartelas: [] });
       this.service.setStake(stake);
     } else {
       this.set({ stake, tab: "game" });
@@ -396,20 +512,21 @@ export class GameStore {
       return;
     }
     if (round.phase === "registration") {
-      this.set({ view: "cartela", selectedCartela: round.playerCartela });
+      this.set({ view: "cartela", selectedCartelas: [...round.playerCartelas] });
       return;
     }
-    this.set({ view: "live" });
-    if (this.state.card === null && round.playerCartela !== null) {
-      const card = generateCartela(round.playerCartela);
-      this.set({ card, marked: marksFromCalled(card, round.called) });
+    if (round.playerCartelas.length > 0 && (this.state.card === null || this.state.activeCartela === null)) {
+      const hydrated = this.hydrateLiveCards(round, false, this.state.activeCartela, this.state.automatic);
+      this.set({ view: "live", ...hydrated });
+    } else {
+      this.set({ view: "live" });
     }
   };
 
   backToLobby = (): void => {
     haptic("light");
     this.service.selectCartela(null);
-    this.set({ view: "lobby", selectedCartela: null });
+    this.set({ view: "lobby", selectedCartelas: [] });
   };
 
   // -------------------------------------------------------------- cartela pick
@@ -421,11 +538,18 @@ export class GameStore {
       haptic("error");
       return;
     }
+    const current = this.state.selectedCartelas;
+    const alreadySelected = current.includes(cartela);
+    if (!alreadySelected && current.length >= MAX_CARTELAS_PER_PLAYER) {
+      haptic("error");
+      this.showToast(`You can select up to ${MAX_CARTELAS_PER_PLAYER} cartelas per round.`, "info");
+      return;
+    }
     haptic("select");
-    const next = this.state.selectedCartela === cartela ? null : cartela;
+    const next = alreadySelected ? current.filter((c) => c !== cartela) : [...current, cartela];
     // Optimistic highlight; the next authoritative snapshot confirms or reverts it.
-    this.set({ selectedCartela: next });
-    this.service.selectCartela(next);
+    this.set({ selectedCartelas: next });
+    this.service.selectCartela(cartela);
   };
 
   refreshCartelas = (): void => {
@@ -435,14 +559,44 @@ export class GameStore {
 
   // -------------------------------------------------------------------- live
 
+  /** Switch the visible cartela on the live screen (players may hold two). */
+  setActiveCartela = (cartela: number): void => {
+    const round = this.service.getState();
+    if (round.phase === "registration" || !round.playerCartelas.includes(cartela)) return;
+    haptic("select");
+    this.set({
+      activeCartela: cartela,
+      card: this.cardFor(cartela),
+      marked: this.marksFor(cartela),
+    });
+  };
+
+  /** Cartelas the player holds that currently have a completed line. */
+  getWinningCartelas = (): number[] => {
+    const round = this.state.round;
+    if (round.phase !== "live") return [];
+    return round.playerCartelas.filter(
+      (cartela) => findWinningPatterns(this.marksFor(cartela)).length > 0,
+    );
+  };
+
   toggleAutomatic = (): void => {
     const automatic = !this.state.automatic;
     haptic("select");
-    let marked = this.state.marked;
-    if (automatic && this.state.round.phase === "live" && this.state.card) {
-      marked = marksFromCalled(this.state.card, this.state.round.called);
+    if (automatic && this.state.round.phase === "live") {
+      for (const cartela of this.state.round.playerCartelas) {
+        const card = this.cardFor(cartela);
+        this.marksByCartela.set(cartela, marksFromCalled(card, this.state.round.called));
+      }
     }
-    this.set({ automatic, marked });
+    const active = this.state.activeCartela;
+    this.set({
+      automatic,
+      marked:
+        active !== null && this.state.round.phase !== "registration"
+          ? this.marksFor(active)
+          : this.state.marked,
+    });
     this.persistSettings();
   };
 
@@ -457,8 +611,15 @@ export class GameStore {
 
   /** Manual daub: only called numbers can be marked when Automatic is off. */
   tapCell = (row: number, col: number): void => {
-    const { round, card, marked, automatic } = this.state;
-    if (round.phase !== "live" || !card || round.playerCartela === null) return;
+    const { round, card, automatic, activeCartela } = this.state;
+    if (
+      round.phase !== "live" ||
+      !card ||
+      activeCartela === null ||
+      !round.playerCartelas.includes(activeCartela)
+    ) {
+      return;
+    }
     if (row === 2 && col === 2) return;
     if (automatic) {
       haptic("light");
@@ -471,16 +632,33 @@ export class GameStore {
       return;
     }
     haptic("select");
-    const next = marked.map((r) => r.slice());
+    const current = this.marksFor(activeCartela);
+    const next = current.map((r) => r.slice());
     next[row][col] = !next[row][col];
+    this.marksByCartela.set(activeCartela, next);
     this.set({ marked: next });
   };
 
   claimBingo = async (): Promise<void> => {
-    const { round, card, marked } = this.state;
-    if (round.phase !== "live" || !card || round.playerCartela === null) return;
-    const patterns = findWinningPatterns(marked);
-    if (patterns.length === 0) {
+    const { round, activeCartela } = this.state;
+    if (round.phase !== "live" || round.playerCartelas.length === 0) return;
+    const owned = round.playerCartelas;
+    const ordered =
+      activeCartela !== null && owned.includes(activeCartela)
+        ? [activeCartela, ...owned.filter((cartela) => cartela !== activeCartela)]
+        : [...owned];
+
+    let winningCartela: number | null = null;
+    let winningPatterns: ReturnType<typeof findWinningPatterns> = [];
+    for (const cartela of ordered) {
+      const patterns = findWinningPatterns(this.marksFor(cartela));
+      if (patterns.length > 0) {
+        winningCartela = cartela;
+        winningPatterns = patterns;
+        break;
+      }
+    }
+    if (winningCartela === null) {
       haptic("error");
       this.showToast("Not a Bingo yet — mark more called numbers!", "error");
       return;
@@ -488,12 +666,12 @@ export class GameStore {
     if (this.claiming) return;
     this.claiming = true;
     try {
-      const res = await this.service.claimBingo(patterns[0].label);
+      const res = await this.service.claimBingo(winningPatterns[0].label, winningCartela);
       if (this.disposed) return;
       if (res.ok) {
         haptic("success");
         this.showToast(
-          `Bingo! You won ${formatNumber(res.prize ?? 0)} coins with ${res.pattern ?? patterns[0].label}.`,
+          `Bingo! You won ${formatNumber(res.prize ?? 0)} ETB with ${res.pattern ?? winningPatterns[0].label}.`,
           "success",
         );
       } else {
@@ -505,14 +683,16 @@ export class GameStore {
     }
   };
 
-  /** Live screen "Leave": forfeits an active card / reservation and returns to the Lobby. */
+  /** Live screen "Leave": forfeits active cards / reservation and returns to the Lobby. */
   leaveGame = (): void => {
     haptic("medium");
     this.service.leaveRound();
+    this.clearLiveCards();
     this.set({
       view: "lobby",
       tab: "game",
-      selectedCartela: null,
+      selectedCartelas: [],
+      activeCartela: null,
       card: null,
       marked: createEmptyMarks(),
     });
@@ -592,7 +772,7 @@ export class GameStore {
       if (this.disposed) return;
       haptic("success");
       this.set({ balance: Math.max(0, Math.round(res.balance)) });
-      this.showToast(`+${formatNumber(res.amount)} daily bonus credited.`, "success");
+      this.showToast(`+${formatNumber(res.amount)} ETB daily bonus credited.`, "success");
       void this.refreshWallet({ silent: true });
     } catch (err) {
       haptic("error");

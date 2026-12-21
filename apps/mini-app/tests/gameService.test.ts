@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockGameService, type MockGameOptions } from "../src/services/gameService";
-import { CARTELA_COUNT, findWinningPatterns, generateCartela, marksFromCalled } from "../src/utils/bingo";
+import {
+  CARTELA_COUNT,
+  MAX_CARTELAS_PER_PLAYER,
+  findWinningPatterns,
+  generateCartela,
+  marksFromCalled,
+} from "../src/utils/bingo";
 
 function makeService(overrides: Partial<MockGameOptions> = {}): MockGameService {
   return new MockGameService({
@@ -14,12 +20,18 @@ function makeService(overrides: Partial<MockGameOptions> = {}): MockGameService 
   });
 }
 
-function firstFreeCartela(service: MockGameService): number {
+function freeCartelas(service: MockGameService, count: number): number[] {
   const { botCartelas } = service.getState();
-  for (let n = 1; n <= CARTELA_COUNT; n += 1) {
-    if (!botCartelas[n]) return n;
+  const free: number[] = [];
+  for (let n = 1; n <= CARTELA_COUNT && free.length < count; n += 1) {
+    if (!botCartelas[n]) free.push(n);
   }
-  throw new Error("No free cartela");
+  if (free.length < count) throw new Error("Not enough free cartelas");
+  return free;
+}
+
+function firstFreeCartela(service: MockGameService): number {
+  return freeCartelas(service, 1)[0];
 }
 
 beforeEach(() => {
@@ -31,14 +43,20 @@ afterEach(() => {
 });
 
 describe("MockGameService lifecycle", () => {
-  it("starts in registration with bots already holding cartelas", () => {
+  it("starts in registration on the 10 ETB table with bots already holding cartelas", () => {
     const service = makeService();
     const state = service.getState();
     expect(state.phase).toBe("registration");
+    expect(state.stake).toBe(10);
     expect(state.gameId).toMatch(/^BB[A-Z0-9]{6}$/);
     expect(Object.keys(state.botCartelas).length).toBeGreaterThanOrEqual(12);
+    expect([...Object.keys(state.botCartelas).map(Number)].every((n) => n >= 1 && n <= CARTELA_COUNT)).toBe(true);
     expect(state.called).toEqual([]);
-    expect(state.playerCartela).toBeNull();
+    expect(state.playerCartelas).toEqual([]);
+    expect(state.nextRoundAt).toBeNull();
+    // Only the 10 ETB stake is accepted.
+    (service.setStake as (stake: number) => void)(20);
+    expect(service.getState().stake).toBe(10);
     service.dispose();
   });
 
@@ -55,8 +73,8 @@ describe("MockGameService lifecycle", () => {
     vi.advanceTimersByTime(200);
     expect(service.getState().called).toHaveLength(3);
 
-    // Advance until the bots end the round, the result pause elapses and the
-    // next registration window opens.
+    // Advance until the bots end the round on a line, the result pause
+    // elapses and the next registration window opens.
     for (let i = 0; i < 1_000; i += 1) {
       if (service.getState().phase === "registration" && service.getState().roundNo >= 2) break;
       vi.advanceTimersByTime(1_000);
@@ -66,42 +84,49 @@ describe("MockGameService lifecycle", () => {
     service.dispose();
   });
 
-  it("selects free cartelas, rejects taken ones and clears the selection", () => {
+  it("selects free cartelas, enforces the two-cartela limit, rejects taken ones and clears the selection", () => {
     const service = makeService();
-    const free = firstFreeCartela(service);
+    const [first, second, third] = freeCartelas(service, 3);
     const taken = Number(Object.keys(service.getState().botCartelas)[0]);
 
     service.selectCartela(taken);
-    expect(service.getState().playerCartela).toBeNull();
+    expect(service.getState().playerCartelas).toEqual([]);
 
-    service.selectCartela(free);
-    expect(service.getState().playerCartela).toBe(free);
+    service.selectCartela(first);
+    expect(service.getState().playerCartelas).toEqual([first]);
 
-    service.selectCartela(free);
-    // Selecting the same cartela again is a no-op at the service level.
-    expect(service.getState().playerCartela).toBe(free);
+    service.selectCartela(second);
+    expect(service.getState().playerCartelas).toEqual([first, second]);
+    expect(service.getState().playerCartelas).toHaveLength(MAX_CARTELAS_PER_PLAYER);
+
+    // A third cartela is ignored while two are already held.
+    service.selectCartela(third);
+    expect(service.getState().playerCartelas).toEqual([first, second]);
+
+    // Selecting an owned cartela toggles it off, freeing a slot.
+    service.selectCartela(first);
+    expect(service.getState().playerCartelas).toEqual([second]);
 
     service.selectCartela(null);
-    expect(service.getState().playerCartela).toBeNull();
+    expect(service.getState().playerCartelas).toEqual([]);
     service.dispose();
   });
 
-  it("adds the player to the live round and calculates the Derash prize pool", () => {
+  it("adds the player's cartelas to the live round and calculates the Derash prize pool", () => {
     const service = makeService();
-    const free = firstFreeCartela(service);
-    service.setStake(20);
-    service.selectCartela(free);
-    expect(service.getState().stake).toBe(20);
+    const [first, second] = freeCartelas(service, 2);
+    service.selectCartela(first);
+    service.selectCartela(second);
 
     vi.advanceTimersByTime(1_000);
     const live = service.getState();
     expect(live.phase).toBe("live");
-    expect(live.players.some((p) => p.isYou && p.cartela === free)).toBe(true);
-    expect(live.derash).toBe(live.players.length * 20);
+    expect(live.players.filter((p) => p.isYou).map((p) => p.cartela)).toEqual([first, second]);
+    expect(live.derash).toBe(live.players.length * 10);
 
     // No more joining once the round is live.
     service.selectCartela(1);
-    expect(service.getState().playerCartela).toBe(free);
+    expect(service.getState().playerCartelas).toEqual([first, second]);
     service.dispose();
   });
 
@@ -115,27 +140,27 @@ describe("MockGameService lifecycle", () => {
     const after = service.getState();
     expect(Object.keys(after.botCartelas).length).toBeGreaterThan(before);
     expect(after.botCartelas[free]).toBeUndefined();
-    expect(after.playerCartela).toBe(free);
+    expect(after.playerCartelas).toEqual([free]);
     service.dispose();
   });
 
-  it("lets the player claim a line before bots complete a full house", async () => {
-    const service = makeService();
+  it("lets the player claim a line before bots complete a line", async () => {
+    // Hold bot claim timers long enough that the player's immediate claim wins.
+    const service = makeService({ botFinishedMs: 10_000 });
     const free = firstFreeCartela(service);
-    service.setStake(10);
     service.selectCartela(free);
     vi.advanceTimersByTime(1_000);
     expect(service.getState().phase).toBe("live");
 
     const card = generateCartela(free);
-    expect((await service.claimBingo("Row 1")).ok).toBe(false);
+    expect((await service.claimBingo("Row 1", free)).ok).toBe(false);
 
     let claim: Awaited<ReturnType<MockGameService["claimBingo"]>> | null = null;
     for (let step = 0; step < 80 && service.getState().phase === "live"; step += 1) {
       const live = service.getState();
       const patterns = findWinningPatterns(marksFromCalled(card, live.called));
       if (patterns.length > 0 && !claim) {
-        claim = await service.claimBingo(patterns[0].label);
+        claim = await service.claimBingo(patterns[0].label, free);
         break;
       }
       vi.advanceTimersByTime(100);
@@ -145,39 +170,46 @@ describe("MockGameService lifecycle", () => {
     const finished = service.getState();
     expect(finished.phase).toBe("finished");
     expect(finished.winner?.kind).toBe("you");
+    expect(finished.winner?.cartela).toBe(free);
+    expect(finished.winner?.pattern).toMatch(/^(Row \d|Column [BINGO]|Diagonal [↘↙])$/);
     expect(finished.winner?.prize).toBe(finished.derash);
+    expect(finished.nextRoundAt).toBe((finished.finishedAt as number) + 200);
 
     // After the result pause, a fresh registration round opens.
     vi.advanceTimersByTime(200);
     const next = service.getState();
     expect(next.phase).toBe("registration");
     expect(next.roundNo).toBe(2);
-    expect(next.playerCartela).toBeNull();
+    expect(next.playerCartelas).toEqual([]);
     expect(next.called).toEqual([]);
     service.dispose();
   });
 
-  it("ends the round when a bot gets a full house or all 75 balls are called", () => {
+  it("ends the round when a bot completes a line", () => {
     const service = makeService({ rng: () => 0.13 });
     vi.advanceTimersByTime(1_000);
     vi.advanceTimersByTime(200_000);
-    // By now at least one round has finished with a bot full house.
     vi.advanceTimersByTime(0);
     expect(service.getState().phase === "finished" || service.getState().roundNo > 1).toBe(true);
+    const winner = service.getState().winner;
+    if (service.getState().phase === "finished") {
+      expect(winner).not.toBeNull();
+      expect(winner?.pattern).toMatch(/^(Row \d|Column [BINGO]|Diagonal [↘↙])$/);
+    }
     service.dispose();
   });
 
-  it("leaveRound forfeits the player's cartela while the round stays live", async () => {
+  it("leaveRound forfeits the player's cartelas while the round stays live", async () => {
     const service = makeService();
     const free = firstFreeCartela(service);
     service.selectCartela(free);
     vi.advanceTimersByTime(1_000);
-    expect(service.getState().playerCartela).toBe(free);
+    expect(service.getState().playerCartelas).toEqual([free]);
 
     service.leaveRound();
     expect(service.getState().phase).toBe("live");
-    expect(service.getState().playerCartela).toBeNull();
-    expect(await service.claimBingo("Row 1")).toMatchObject({ ok: false });
+    expect(service.getState().playerCartelas).toEqual([]);
+    expect(await service.claimBingo("Row 1", free)).toMatchObject({ ok: false });
     service.dispose();
   });
 

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useGame } from "../store/gameStore";
+import { MAX_CARTELAS_PER_PLAYER } from "../utils/bingo";
 import { formatNumber } from "../utils/format";
 import { IconHelp, IconPlay, IconSparkles, IconTrophy, IconUsers } from "../components/Icons";
 
@@ -46,12 +47,12 @@ export function HomeScreen() {
         <h2 className="gold-text mt-1 text-5xl font-black tracking-tight drop-shadow-[0_4px_24px_rgba(251,191,36,0.35)]">
           433Bingo
         </h2>
-        <p className="mx-auto mt-2.5 max-w-[260px] text-xs font-medium leading-relaxed text-white/50">
-          Pick your stake, grab a cartela and call Bingo to win the Derash.
+        <p className="mx-auto mt-2.5 max-w-[270px] text-xs font-medium leading-relaxed text-white/50">
+          Join the 10 ETB table, pick up to {MAX_CARTELAS_PER_PLAYER} cartelas and complete one line to win the Derash.
         </p>
       </section>
 
-      {/* Stake selection */}
+      {/* Stake selection: single 10 ETB table */}
       <section className="mt-7 rounded-3xl glass-gold p-4" aria-labelledby="stake-title">
         <div className="mb-4 flex items-center gap-2">
           <span className="flex h-7 w-7 items-center justify-center rounded-full bg-amber-400/15 text-amber-300 ring-1 ring-amber-300/25">
@@ -62,7 +63,7 @@ export function HomeScreen() {
           </h3>
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           <button
             type="button"
             onClick={() => store.play(10)}
@@ -71,24 +72,16 @@ export function HomeScreen() {
             <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20">
               <IconPlay width={12} height={12} />
             </span>
-            Play 10
+            Play 10 ETB
           </button>
-
-          <button
-            type="button"
-            onClick={() => store.play(20)}
-            className="flex w-full items-center justify-center gap-2.5 rounded-full bg-gradient-to-r from-[#0284c7] via-[#06b6d4] to-[#3b82f6] py-3.5 text-base font-black text-white shadow-[0_12px_28px_-10px_rgba(6,182,212,0.8)] ring-1 ring-white/25 transition active:scale-[0.98]"
-          >
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20">
-              <IconPlay width={12} height={12} />
-            </span>
-            Play 20
-          </button>
+          <p className="text-center text-[10px] font-semibold text-white/45">
+            10 ETB per cartela • Up to {MAX_CARTELAS_PER_PLAYER} cartelas per round
+          </p>
         </div>
 
         <div className="mt-3.5 flex items-center justify-between gap-2 px-1 text-[10px] font-semibold text-white/40">
           <span>
-            Balance: <span className="font-black text-emerald-300">{formatNumber(state.balance)}</span> coins
+            Balance: <span className="font-black text-emerald-300">{formatNumber(state.balance)}</span> ETB
           </span>
           {roundLive && <span className="text-amber-300/80">Round in progress — Play to watch</span>}
         </div>
@@ -112,7 +105,7 @@ export function HomeScreen() {
           <Stat
             icon={<IconTrophy width={17} height={17} />}
             value="2.4M"
-            label="Coins Won"
+            label="ETB Won"
             accent="text-emerald-300"
           />
         </div>

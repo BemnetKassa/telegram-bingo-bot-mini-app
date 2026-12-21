@@ -27,26 +27,26 @@ describe("bot bridge endpoints", () => {
     expect(lang.status).toBe(401);
   });
 
-  it("registers a player from the bot once and grants the starting coins once", async () => {
+  it("registers a player from the bot once and grants the 10 ETB starting bonus once", async () => {
     const first = await request(instance.app)
       .post("/api/bot/register")
       .set(botHeader)
       .send({ telegramId: 700002, firstName: "Abebe", username: "abebe", language: "am" });
     expect(first.status).toBe(200);
-    expect(first.body).toMatchObject({ created: true, balance: 500, language: "am" });
+    expect(first.body).toMatchObject({ created: true, balance: 10, language: "am" });
     expect(typeof first.body.referralCode).toBe("string");
 
     const second = await request(instance.app)
       .post("/api/bot/register")
       .set(botHeader)
       .send({ telegramId: 700002, firstName: "Abebe", language: "en" });
-    expect(second.body).toMatchObject({ created: false, balance: 500, language: "am" });
+    expect(second.body).toMatchObject({ created: false, balance: 10, language: "am" });
 
     const profile = await request(instance.app).get("/api/bot/profile?telegramId=700002").set(botHeader);
     expect(profile.status).toBe(200);
-    expect(profile.body).toMatchObject({ found: true, telegramId: 700002, balance: 500, language: "am" });
+    expect(profile.body).toMatchObject({ found: true, telegramId: 700002, balance: 10, language: "am" });
     expect(profile.body.entries).toHaveLength(1);
-    expect(profile.body.entries[0]).toMatchObject({ type: "signup_grant", amount: 500, balanceAfter: 500 });
+    expect(profile.body.entries[0]).toMatchObject({ type: "signup_grant", amount: 10, balanceAfter: 10 });
   });
 
   it("returns found=false for unknown players", async () => {
@@ -64,8 +64,8 @@ describe("bot bridge endpoints", () => {
     expect(bonus.status).toBe(200);
 
     const profile = await request(instance.app).get("/api/bot/profile?telegramId=700003").set(botHeader);
-    expect(profile.body.balance).toBe(600);
-    expect(profile.body.entries[0]).toMatchObject({ type: "daily_bonus", amount: 100, balanceAfter: 600 });
+    expect(profile.body.balance).toBe(110);
+    expect(profile.body.entries[0]).toMatchObject({ type: "daily_bonus", amount: 100, balanceAfter: 110 });
     expect(profile.body.entries).toHaveLength(2);
   });
 

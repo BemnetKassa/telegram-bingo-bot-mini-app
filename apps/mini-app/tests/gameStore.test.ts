@@ -1,9 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BingoHistoryEntry, LedgerEntryView, PublicConfig } from "@bingo/shared";
 import { GameStore, type GameStoreState, type ProfileInfo } from "../src/store/gameStore";
-import { MockGameService, type ClaimResult, type GameService, type RoundState, type ServiceNotice, type Stake } from "../src/services/gameService";
+import {
+  MockGameService,
+  type ClaimResult,
+  type GameService,
+  type RoundState,
+  type ServiceNotice,
+  type Stake,
+} from "../src/services/gameService";
 import { ApiError, type AccountApi, type PaymentRequestView } from "../src/lib/api";
-import { CARTELA_COUNT, createEmptyMarks, findWinningPatterns, generateCartela, isCellDaubed, marksFromCalled } from "../src/utils/bingo";
+import {
+  CARTELA_COUNT,
+  createEmptyMarks,
+  findWinningPatterns,
+  generateCartela,
+  isCellDaubed,
+  marksFromCalled,
+} from "../src/utils/bingo";
 
 const PROFILE: ProfileInfo = {
   id: "u1",
@@ -39,10 +53,11 @@ function blankRound(stake: Stake = 10): RoundState {
     registrationEndsAt: 0,
     liveStartedAt: null,
     finishedAt: null,
+    nextRoundAt: null,
     called: [],
     botCartelas: {},
     players: [],
-    playerCartela: null,
+    playerCartelas: [],
     derash: 0,
     winner: null,
   };
@@ -56,7 +71,7 @@ class FakeGameService implements GameService {
   private noticeListeners = new Set<(notice: ServiceNotice) => void>();
   readonly stakes: Stake[] = [];
   readonly selections: (number | null)[] = [];
-  readonly claims: string[] = [];
+  readonly claims: Array<{ pattern: string; cartela?: number }> = [];
   refreshCalls = 0;
   leaveCalls = 0;
   syncCalls = 0;
@@ -90,8 +105,8 @@ class FakeGameService implements GameService {
   refreshTaken(): void {
     this.refreshCalls += 1;
   }
-  async claimBingo(pattern: string): Promise<ClaimResult> {
-    this.claims.push(pattern);
+  async claimBingo(pattern: string, cartela?: number): Promise<ClaimResult> {
+    this.claims.push({ pattern, cartela });
     this.onClaim?.();
     return this.claimResult;
   }
@@ -125,7 +140,8 @@ function makeMockService(): MockGameService {
     callMinMs: 100,
     callMaxMs: 100,
     finishedMs: 200,
-    botFinishedMs: 50,
+    // Keep bots from ending the round while the store tests drive a manual claim.
+    botFinishedMs: 10_000,
     rng: () => 0.42,
   });
 }
@@ -143,7 +159,7 @@ async function flush(times = 8): Promise<void> {
 }
 
 const LEDGER: LedgerEntryView[] = [
-  { id: "l1", type: "signup_grant", amount: 500, balanceAfter: 777, gameId: null, createdAt: "2026-01-01T00:00:00.000Z" },
+  { id: "l1", type: "signup_grant", amount: 10, balanceAfter: 10, gameId: null, createdAt: "2026-01-01T00:00:00.000Z" },
 ];
 
 const HISTORY: BingoHistoryEntry[] = [
@@ -174,7 +190,7 @@ const PAYMENTS: PaymentRequestView[] = [
   },
 ];
 
-const CONFIG: PublicConfig = { botUsername: "bingo_bot", startingGrant: 500, dailyBonus: 100, referralBonus: 100 };
+const CONFIG: PublicConfig = { botUsername: "bingo_bot", startingGrant: 10, dailyBonus: 100, referralBonus: 100 };
 
 function makeAccount(overrides: Partial<AccountApi> = {}) {
   let serverBalance = 777;
@@ -240,30 +256,34 @@ describe("GameStore resume & real-time sync", () => {
         { id: "u1", name: "Tester", cartela: 38, isYou: true },
         { id: "bot-4", name: "Abebe", cartela: 4, isYou: false },
       ],
-      playerCartela: 38,
+      playerCartelas: [38],
       derash: 40,
     });
 
     let state = store.getState();
     expect(state.view).toBe("live");
+    expect(state.activeCartela).toBe(38);
     expect(state.card).toEqual(card);
-    expect(state.round.playerCartela).toBe(38);
+    expect(state.round.playerCartelas).toEqual([38]);
     expect(isCellDaubed(state.marked, 0, 0)).toBe(true);
     expect(isCellDaubed(state.marked, 0, 1)).toBe(true);
     // Resume does not invent local history or move the wallet.
     expect(state.history).toHaveLength(0);
     expect(state.balance).toBe(500);
 
-    // Finished round stays on the live screen so the player sees the result.
+    // Finished round stays on the live screen so the player sees the result modal.
     service.emitState({
       ...state.round,
       phase: "finished",
       finishedAt: 3_000,
+      nextRoundAt: 11_000,
       winner: { kind: "you", name: "Tester", cartela: 38, pattern: "Row 1", prize: 40 },
     });
     state = store.getState();
     expect(state.view).toBe("live");
     expect(state.round.winner).toMatchObject({ kind: "you", prize: 40 });
+    expect(state.round.nextRoundAt).toBe(11_000);
+    expect(state.winnerDismissed).toBe(false);
     expect(state.balance).toBe(500);
 
     // Wallet balance only changes when the backend says so.
@@ -277,11 +297,18 @@ describe("GameStore resume & real-time sync", () => {
 
     service.emitState({ ...blankRound(), roundNo: 2, gameId: "BBREG001", registrationEndsAt: 5_000 });
     expect(store.getState().view).toBe("lobby");
-    expect(store.getState().selectedCartela).toBeNull();
+    expect(store.getState().selectedCartelas).toEqual([]);
 
-    service.emitState({ ...blankRound(), roundNo: 3, gameId: "BBRES001", registrationEndsAt: 5_000, playerCartela: 42 });
+    service.emitState({
+      ...blankRound(),
+      roundNo: 3,
+      gameId: "BBRES001",
+      registrationEndsAt: 5_000,
+      playerCartelas: [42, 77],
+    });
     expect(store.getState().view).toBe("cartela");
-    expect(store.getState().selectedCartela).toBe(42);
+    expect(store.getState().selectedCartelas).toEqual([42, 77]);
+    expect(store.getState().activeCartela).toBeNull();
     expect(store.getState().card).toBeNull();
   });
 
@@ -297,7 +324,7 @@ describe("GameStore resume & real-time sync", () => {
       phase: "live",
       liveStartedAt: 1_000,
       called: [card[0][0]],
-      playerCartela: 38,
+      playerCartelas: [38],
       derash: 30,
     });
     service.emitState({
@@ -309,17 +336,28 @@ describe("GameStore resume & real-time sync", () => {
     expect(isCellDaubed(live.marked, 1, 1)).toBe(true);
     expect(store.getState().round.called).toHaveLength(2);
 
-    service.emitNotice({ code: "INSUFFICIENT_FUNDS", message: "Not enough coins to join this round." });
-    expect(store.getState().toast).toMatchObject({ tone: "error", text: "Not enough coins to join this round." });
+    service.emitNotice({ code: "INSUFFICIENT_FUNDS", message: "Not enough ETB to join this round." });
+    expect(store.getState().toast).toMatchObject({
+      tone: "error",
+      text: "Not enough ETB to join this round.",
+    });
 
     // Next round after the result pause opens registration -> cartela screen.
-    service.emitState({ ...live.round, phase: "finished", finishedAt: 4_000, winner: null });
+    service.emitState({
+      ...live.round,
+      phase: "finished",
+      finishedAt: 4_000,
+      nextRoundAt: 12_000,
+      winner: { kind: "other", name: "Abebe", cartela: 4, pattern: "Row 3", prize: 30 },
+    });
     service.emitState({ ...blankRound(), roundNo: 2, gameId: "BBNEXT01", registrationEndsAt: 9_000 });
     const next = store.getState();
     expect(next.view).toBe("cartela");
     expect(next.card).toBeNull();
-    expect(next.selectedCartela).toBeNull();
+    expect(next.activeCartela).toBeNull();
+    expect(next.selectedCartelas).toEqual([]);
     expect(next.marked).toEqual(createEmptyMarks());
+    expect(next.winnerDismissed).toBe(false);
   });
 
   it("syncs optimistic cartela picks with the authoritative snapshot and prevents selecting taken cartelas", () => {
@@ -334,26 +372,178 @@ describe("GameStore resume & real-time sync", () => {
     });
 
     store.selectCartela(5);
-    expect(store.getState().selectedCartela).toBeNull();
+    expect(store.getState().selectedCartelas).toEqual([]);
     expect(service.selections).toHaveLength(0);
 
     store.selectCartela(38);
-    expect(store.getState().selectedCartela).toBe(38);
+    expect(store.getState().selectedCartelas).toEqual([38]);
     expect(service.selections).toEqual([38]);
 
     // Server confirms the reservation.
-    service.emitState({ ...service.getState(), playerCartela: 38 });
-    expect(store.getState().selectedCartela).toBe(38);
+    service.emitState({ ...service.getState(), playerCartelas: [38] });
+    expect(store.getState().selectedCartelas).toEqual([38]);
+
+    store.selectCartela(12);
+    expect(store.getState().selectedCartelas).toEqual([38, 12]);
+    expect(service.selections).toEqual([38, 12]);
+
+    // Selecting an already held cartela toggles it off.
+    store.selectCartela(12);
+    expect(store.getState().selectedCartelas).toEqual([38]);
+    expect(service.selections).toEqual([38, 12, 12]);
 
     // Another player wins the race: server snapshot has no reservation -> revert.
-    service.emitState({ ...service.getState(), playerCartela: null });
-    expect(store.getState().selectedCartela).toBeNull();
+    service.emitState({ ...service.getState(), playerCartelas: [] });
+    expect(store.getState().selectedCartelas).toEqual([]);
+  });
 
-    // Deselecting the current cartela sends null.
+  it("caps selection at two cartelas and sends a null clear from backToLobby", () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
+    service.emitState({
+      ...blankRound(),
+      roundNo: 1,
+      gameId: "BBREG003",
+      registrationEndsAt: 5_000,
+      botCartelas: { 5: "Abebe" },
+    });
+    store.play(10);
+    expect(store.getState().view).toBe("cartela");
+
+    store.selectCartela(38);
     store.selectCartela(12);
-    store.selectCartela(12);
-    expect(store.getState().selectedCartela).toBeNull();
+    store.selectCartela(15);
+    expect(store.getState().selectedCartelas).toEqual([38, 12]);
+    expect(service.selections).toEqual([38, 12]);
+    expect(store.getState().toast).toMatchObject({ tone: "info" });
+    expect(store.getState().toast?.text).toContain("2 cartelas");
+
+    store.backToLobby();
+    expect(store.getState().view).toBe("lobby");
+    expect(store.getState().selectedCartelas).toEqual([]);
     expect(service.selections).toEqual([38, 12, null]);
+  });
+
+  it("re-arms the winner announcement for each new finished round until dismissed", () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
+    service.emitState({
+      ...blankRound(),
+      roundNo: 1,
+      gameId: "BBWIN001",
+      phase: "live",
+      liveStartedAt: 1_000,
+      playerCartelas: [38],
+    });
+    service.emitState({
+      ...service.getState(),
+      phase: "finished",
+      finishedAt: 2_000,
+      nextRoundAt: 10_000,
+      winner: { kind: "other", name: "Abebe", cartela: 12, pattern: "Row 2", prize: 20 },
+    });
+    expect(store.getState().view).toBe("live");
+    expect(store.getState().winnerDismissed).toBe(false);
+    expect(store.getState().round.winner).toMatchObject({
+      kind: "other",
+      name: "Abebe",
+      cartela: 12,
+      pattern: "Row 2",
+      prize: 20,
+    });
+
+    store.dismissWinner();
+    expect(store.getState().winnerDismissed).toBe(true);
+    // A re-broadcast of the same finished snapshot does not re-open the modal.
+    service.emitState({ ...service.getState() });
+    expect(store.getState().winnerDismissed).toBe(true);
+
+    service.emitState({ ...blankRound(), roundNo: 2, gameId: "BBWIN002", registrationEndsAt: 12_000 });
+    expect(store.getState().winnerDismissed).toBe(false);
+    service.emitState({
+      ...blankRound(),
+      roundNo: 2,
+      gameId: "BBWIN002",
+      phase: "live",
+      liveStartedAt: 13_000,
+    });
+    service.emitState({
+      ...service.getState(),
+      phase: "finished",
+      finishedAt: 14_000,
+      nextRoundAt: 22_000,
+      winner: { kind: "other", name: "Sara", cartela: 7, pattern: "Column N", prize: 10 },
+    });
+    expect(store.getState().winnerDismissed).toBe(false);
+    expect(store.getState().round.winner).toMatchObject({ name: "Sara", cartela: 7 });
+  });
+
+  it("holds two live cartelas, switches the active card and claims the active winning cartela", async () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
+    const cardA = generateCartela(38);
+    const cardB = generateCartela(41);
+    const row = cardB[1];
+
+    service.emitState({
+      ...blankRound(),
+      roundNo: 1,
+      gameId: "BBTWO001",
+      phase: "live",
+      liveStartedAt: 1_000,
+      called: [...row],
+      botCartelas: {},
+      players: [
+        { id: "u1:38", name: "Tester", cartela: 38, isYou: true },
+        { id: "u1:41", name: "Tester", cartela: 41, isYou: true },
+      ],
+      playerCartelas: [38, 41],
+      derash: 40,
+    });
+
+    expect(store.getState().activeCartela).toBe(38);
+    expect(store.getState().card).toEqual(cardA);
+    expect(store.getState().round.playerCartelas).toEqual([38, 41]);
+
+    // Unowned cartelas cannot become active.
+    store.setActiveCartela(7);
+    expect(store.getState().activeCartela).toBe(38);
+
+    store.setActiveCartela(41);
+    expect(store.getState().activeCartela).toBe(41);
+    expect(store.getState().card).toEqual(cardB);
+    expect(findWinningPatterns(store.getState().marked).map((p) => p.label)).toContain("Row 2");
+
+    // Switching back and forth keeps each cartela's marks.
+    store.setActiveCartela(38);
+    expect(store.getState().activeCartela).toBe(38);
+    expect(store.getState().card).toEqual(cardA);
+    store.setActiveCartela(41);
+
+    service.claimResult = { ok: true, prize: 40, pattern: "Row 2" };
+    await store.claimBingo();
+    expect(service.claims).toEqual([{ pattern: "Row 2", cartela: 41 }]);
+    expect(store.getState().toast).toMatchObject({ tone: "success" });
+    expect(store.getState().toast?.text).toContain("Bingo! You won 40 ETB");
+  });
+
+  it("shows an error and skips the service when claiming without a line", async () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
+    service.emitState({
+      ...blankRound(),
+      roundNo: 1,
+      gameId: "BBNOWIN1",
+      phase: "live",
+      liveStartedAt: 1_000,
+      called: [],
+      playerCartelas: [38],
+      derash: 10,
+    });
+    await store.claimBingo();
+    expect(service.claims).toEqual([]);
+    expect(store.getState().toast).toMatchObject({ tone: "error" });
+    expect(store.getState().toast?.text).toContain("Not a Bingo");
   });
 });
 
@@ -368,13 +558,14 @@ describe("GameStore with the full mock round", () => {
     expect(store.getState().view).toBe("cartela");
     const free = firstFree(service);
     store.selectCartela(free);
-    expect(store.getState().selectedCartela).toBe(free);
+    expect(store.getState().selectedCartelas).toEqual([free]);
 
     vi.advanceTimersByTime(1_000);
     let state = store.getState();
     expect(state.view).toBe("live");
+    expect(state.activeCartela).toBe(free);
     expect(state.card).toEqual(generateCartela(free));
-    // The mock service does not move real coins; only server pushes do.
+    // The mock service does not move real ETB; only server pushes do.
     expect(state.balance).toBe(500);
 
     let claimed = false;
@@ -395,20 +586,27 @@ describe("GameStore with the full mock round", () => {
         await store.claimBingo();
         const after = store.getState();
         expect(after.round.phase).toBe("finished");
-        expect(after.round.winner).toMatchObject({ kind: "you", prize: derash });
+        expect(after.round.winner).toMatchObject({ kind: "you", prize: derash, cartela: free });
         expect(after.toast).toMatchObject({ tone: "success" });
         expect(after.toast?.text).toContain("Bingo! You won");
+        expect(after.toast?.text).toContain("ETB");
+        expect(after.winnerDismissed).toBe(false);
         claimed = true;
       }
     }
     expect(claimed).toBe(true);
+
+    store.dismissWinner();
+    expect(store.getState().winnerDismissed).toBe(true);
 
     vi.advanceTimersByTime(200);
     state = store.getState();
     expect(state.round.phase).toBe("registration");
     expect(state.view).toBe("cartela");
     expect(state.card).toBeNull();
-    expect(state.selectedCartela).toBeNull();
+    expect(state.activeCartela).toBeNull();
+    expect(state.selectedCartelas).toEqual([]);
+    expect(state.winnerDismissed).toBe(false);
   });
 
   it("lets a spectator watch live rounds and ignores claims without a card", async () => {
@@ -419,7 +617,8 @@ describe("GameStore with the full mock round", () => {
     store.play(10);
     expect(store.getState().view).toBe("live");
     expect(store.getState().card).toBeNull();
-    expect(store.getState().round.playerCartela).toBeNull();
+    expect(store.getState().activeCartela).toBeNull();
+    expect(store.getState().round.playerCartelas).toEqual([]);
 
     await store.claimBingo();
     expect(store.getState().round.phase).toBe("live");
@@ -497,7 +696,7 @@ describe("GameStore with the full mock round", () => {
     }
   });
 
-  it("forfeits an active card when leaving a live round", () => {
+  it("forfeits the active cards when leaving a live round", () => {
     const service = makeMockService();
     store = new GameStore({ profile: PROFILE, balance: 500, service });
     store.play(10);
@@ -510,10 +709,11 @@ describe("GameStore with the full mock round", () => {
     const state = store.getState();
     expect(state.view).toBe("lobby");
     expect(state.card).toBeNull();
-    expect(service.getState().playerCartela).toBeNull();
+    expect(state.activeCartela).toBeNull();
+    expect(service.getState().playerCartelas).toEqual([]);
   });
 
-  it("blocks Play when the backend balance cannot cover the stake", () => {
+  it("blocks Play when the backend balance cannot cover the 10 ETB stake", () => {
     const service = new FakeGameService();
     store = new GameStore({ profile: PROFILE, balance: 5, service });
     store.play(10);
@@ -521,6 +721,7 @@ describe("GameStore with the full mock round", () => {
     expect(state.tab).toBe("wallet");
     expect(state.view).toBe("lobby");
     expect(state.toast?.tone).toBe("error");
+    expect(state.toast?.text).toContain("ETB");
     expect(service.stakes).toHaveLength(0);
   });
 
@@ -570,6 +771,7 @@ describe("GameStore backend account integration", () => {
     expect(store.getState().balance).toBe(877);
     expect(store.getState().toast).toMatchObject({ tone: "success" });
     expect(store.getState().toast?.text).toContain("+100");
+    expect(store.getState().toast?.text).toContain("ETB");
     await flush();
     expect(store.getState().ledger).toEqual(LEDGER);
 
@@ -613,7 +815,7 @@ describe("GameStore backend account integration", () => {
       phase: "live",
       liveStartedAt: 1_000,
       called: [...row],
-      playerCartela: 38,
+      playerCartelas: [38],
       derash: 30,
     });
     expect(findWinningPatterns(marksFromCalled(card, row)).length).toBeGreaterThan(0);
@@ -621,14 +823,15 @@ describe("GameStore backend account integration", () => {
     // Failure ack -> error toast, round untouched.
     service.claimResult = { ok: false, reason: "This round has already finished." };
     await store.claimBingo();
-    expect(service.claims).toHaveLength(1);
+    expect(service.claims).toEqual([{ pattern: "Row 1", cartela: 38 }]);
     expect(store.getState().toast).toMatchObject({ tone: "error", text: "This round has already finished." });
 
-    // Success ack -> success toast with prize/pattern.
+    // Success ack -> success toast with prize/pattern in ETB.
     service.claimResult = { ok: true, prize: 30, pattern: "Row 1" };
     await store.claimBingo();
     expect(store.getState().toast?.tone).toBe("success");
     expect(store.getState().toast?.text).toContain("30");
+    expect(store.getState().toast?.text).toContain("ETB");
 
     // A live -> finished snapshot triggers silent wallet + history refresh.
     vi.mocked(account.history).mockClear();
@@ -637,6 +840,7 @@ describe("GameStore backend account integration", () => {
       ...service.getState(),
       phase: "finished",
       finishedAt: 9_000,
+      nextRoundAt: 17_000,
       winner: { kind: "you", name: "Tester", cartela: 38, pattern: "Row 1", prize: 30 },
     });
     await flush();

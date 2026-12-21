@@ -159,7 +159,7 @@ export function attachBingo(
       }
     });
 
-    socket.on("bingo:claim", async (payload: { pattern?: unknown } | undefined, ack?: Ack<BingoClaimResult>) => {
+    socket.on("bingo:claim", async (payload: { pattern?: unknown; cartela?: unknown } | undefined, ack?: Ack<BingoClaimResult>) => {
       try {
         const stake = watchedStake.get(socket.id);
         if (stake === undefined) {

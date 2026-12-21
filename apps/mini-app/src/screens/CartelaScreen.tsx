@@ -1,7 +1,7 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useGame } from "../store/gameStore";
 import { useNow } from "../lib/hooks";
-import { CARTELA_COUNT, generateCartela } from "../utils/bingo";
+import { CARTELA_COUNT, generateCartela, MAX_CARTELAS_PER_PLAYER } from "../utils/bingo";
 import { formatNumber } from "../utils/format";
 import { InfoCard } from "../components/InfoCard";
 import { CartelaGrid } from "../components/CartelaGrid";
@@ -15,9 +15,20 @@ export function CartelaScreen() {
   const round = state.round;
   const seconds = Math.max(0, Math.ceil((round.registrationEndsAt - now) / 1000));
   const taken = round.botCartelas;
-  const selected = state.selectedCartela;
-  const takenCount = Object.keys(taken).length + (selected !== null ? 1 : 0);
-  const card = useMemo(() => (selected !== null ? generateCartela(selected) : null), [selected]);
+  const selected = state.selectedCartelas;
+  const [previewChoice, setPreviewChoice] = useState<number | null>(null);
+  const preview =
+    previewChoice !== null && selected.includes(previewChoice)
+      ? previewChoice
+      : (selected[selected.length - 1] ?? null);
+  const takenCount = Object.keys(taken).length + selected.length;
+  const card = useMemo(() => (preview !== null ? generateCartela(preview) : null), [preview]);
+  const atLimit = selected.length >= MAX_CARTELAS_PER_PLAYER;
+
+  const toggle = (n: number) => {
+    if (!selected.includes(n)) setPreviewChoice(n);
+    store.selectCartela(n);
+  };
 
   return (
     <div className="animate-rise px-4 pb-28 pt-3">
@@ -44,9 +55,14 @@ export function CartelaScreen() {
 
       {/* Info strip */}
       <div className="mt-3 grid grid-cols-4 gap-1.5">
-        <InfoCard label="Main Wallet" value={formatNumber(state.balance)} valueClassName="text-[12px]" />
-        <InfoCard label="Play Wallet" value={formatNumber(state.balance)} tone="emerald" valueClassName="text-[12px]" />
-        <InfoCard label="Stake" value={round.stake} tone="cyan" valueClassName="text-[12px]" />
+        <InfoCard label="Balance (ETB)" value={formatNumber(state.balance)} valueClassName="text-[12px]" />
+        <InfoCard
+          label="Selected"
+          value={`${selected.length}/${MAX_CARTELAS_PER_PLAYER}`}
+          tone="emerald"
+          valueClassName="text-[12px]"
+        />
+        <InfoCard label="Stake" value={`${round.stake} ETB`} tone="cyan" valueClassName="text-[11px]" />
         <InfoCard label="Starts In" value={`${seconds} s`} tone="gold" valueClassName="text-[13px]" />
       </div>
 
@@ -55,7 +71,7 @@ export function CartelaScreen() {
         <div className="mb-2 flex items-center justify-between px-1">
           <p className="flex items-center gap-1.5 text-[11px] font-bold text-white/60">
             <IconTicket width={13} height={13} className="text-amber-300" />
-            Pick your cartela
+            Pick up to {MAX_CARTELAS_PER_PLAYER} cartelas
           </p>
           <p className="text-[10px] font-semibold text-white/40">
             <span className="font-black text-[#ff8a4c]">{takenCount}</span> taken
@@ -63,39 +79,42 @@ export function CartelaScreen() {
         </div>
 
         <div
-          className="no-scrollbar grid max-h-[34vh] grid-cols-8 gap-1.5 overflow-y-auto pr-0.5"
+          className="no-scrollbar grid max-h-[34vh] grid-cols-10 gap-1 overflow-y-auto pr-0.5"
           role="group"
           aria-label={`Available cartelas 1 to ${CARTELA_COUNT}`}
         >
           {Array.from({ length: CARTELA_COUNT }, (_, i) => i + 1).map((n) => {
             const isTaken = Boolean(taken[n]);
-            const isSelected = selected === n;
+            const isSelected = selected.includes(n);
+            const isPreview = isSelected && preview === n;
             const style = isTaken
               ? { backgroundColor: "#d94e14", borderColor: "rgba(255,255,255,0.12)" }
               : isSelected
                 ? {
                     backgroundColor: "#00e676",
-                    borderColor: "rgba(255,255,255,0.7)",
+                    borderColor: isPreview ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.35)",
                     color: "#04221a",
-                    boxShadow: "0 0 16px rgba(0, 230, 118, 0.55)",
+                    boxShadow: isPreview ? "0 0 16px rgba(0, 230, 118, 0.55)" : undefined,
                   }
                 : undefined;
             const look = isTaken
               ? "cursor-not-allowed border-white/10 text-white/55"
               : isSelected
                 ? "scale-[1.04] border-white/60 font-black text-[#04221a]"
-                : "border-white/10 bg-[#241a4d]/75 text-white/90 hover:bg-[#31226a]";
+                : atLimit
+                  ? "border-white/10 bg-[#241a4d]/50 text-white/45"
+                  : "border-white/10 bg-[#241a4d]/75 text-white/90 hover:bg-[#31226a]";
 
             return (
               <button
                 key={n}
                 type="button"
                 disabled={isTaken}
-                onClick={() => store.selectCartela(n)}
+                onClick={() => toggle(n)}
                 aria-pressed={isSelected}
                 aria-label={`Cartela ${n}${isTaken ? " (taken)" : isSelected ? " (selected)" : ""}`}
                 style={style}
-                className={`flex h-9 items-center justify-center rounded-xl border text-xs font-extrabold tabular-nums transition active:scale-90 ${look}`}
+                className={`flex h-8 items-center justify-center rounded-lg border text-[11px] font-extrabold tabular-nums transition active:scale-90 ${look}`}
               >
                 {n}
               </button>
@@ -118,23 +137,45 @@ export function CartelaScreen() {
 
       {/* Selected preview */}
       <section className="mt-3 rounded-3xl glass p-3" aria-live="polite">
-        <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-amber-300/25 bg-white/[0.05] px-3 py-2.5">
-          <p className="text-sm font-extrabold text-white">
-            Cartela No :{" "}
-            <span className={selected !== null ? "text-[#00e676]" : "text-white/35"}>{selected ?? "—"}</span>
-          </p>
-          {selected !== null ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300/25 bg-white/[0.05] px-3 py-2.5">
+          <div className="flex items-center gap-1.5">
+            <p className="text-sm font-extrabold text-white">
+              Cartela No :{" "}
+              <span className={preview !== null ? "text-[#00e676]" : "text-white/35"}>{preview ?? "—"}</span>
+            </p>
+            {selected.length > 1 && (
+              <div className="ml-1 flex items-center gap-1">
+                {selected.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setPreviewChoice(n)}
+                    aria-label={`Preview cartela ${n}`}
+                    aria-pressed={preview === n}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-black tabular-nums ring-1 transition active:scale-95 ${
+                      preview === n
+                        ? "bg-emerald-400/20 text-emerald-200 ring-emerald-300/40"
+                        : "bg-white/[0.06] text-white/60 ring-white/10"
+                    }`}
+                  >
+                    #{n}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {preview !== null ? (
             <span className="flex items-center gap-1 rounded-full bg-emerald-400/15 px-2.5 py-1 text-[10px] font-black text-emerald-300 ring-1 ring-emerald-300/25">
               <span className="h-1.5 w-1.5 rounded-full bg-[#00e676]" />
-              Selected
+              Selected {selected.length}/{MAX_CARTELAS_PER_PLAYER}
             </span>
           ) : (
-            <span className="text-[10px] font-semibold text-white/40">Tap a number to preview</span>
+            <span className="text-[10px] font-semibold text-white/40">Tap a number to pick</span>
           )}
         </div>
 
-        {card && selected !== null ? (
-          <div key={selected} className="animate-pop mx-auto w-full max-w-[280px]">
+        {card && preview !== null ? (
+          <div key={preview} className="animate-pop mx-auto w-full max-w-[280px]">
             <CartelaGrid card={card} size="preview" />
           </div>
         ) : (
@@ -150,9 +191,9 @@ export function CartelaScreen() {
         )}
 
         <p className="mt-3 text-center text-[10px] font-medium leading-relaxed text-white/40">
-          {selected !== null
-            ? "You will join the round with this cartela when the countdown ends."
-            : "Pick any available cartela to join. If you don't pick one, you'll watch the round only."}
+          {selected.length > 0
+            ? `${selected.length} cartela${selected.length > 1 ? "s" : ""} selected • ${selected.length * round.stake} ETB will be deducted when the countdown ends.${atLimit ? " Deselect one to swap." : ""}`
+            : "Pick up to 2 available cartelas (10 ETB each). If you don't pick one, you'll watch the round only."}
         </p>
       </section>
     </div>

@@ -1,4 +1,5 @@
 import { useGame } from "../store/gameStore";
+import { useNow } from "../lib/hooks";
 import { ballLabel, colorForBall, findWinningPatterns, patternCellKeys } from "../utils/bingo";
 import { formatNumber } from "../utils/format";
 import { InfoCard } from "../components/InfoCard";
@@ -6,6 +7,7 @@ import { MasterBoard } from "../components/MasterBoard";
 import { CartelaGrid } from "../components/CartelaGrid";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import {
+  IconClose,
   IconEye,
   IconLogout,
   IconRefresh,
@@ -17,9 +19,94 @@ import {
 const AM_WATCHING_MESSAGE =
   "የዚህ ዙር ጨዋታ ተጀምሯል። አዲስ ዙር እስከጀመር ይዘጋጁ።";
 
+function WinnerModal() {
+  const { state, store } = useGame();
+  const { round, winnerDismissed } = state;
+  const now = useNow(200);
+  const winner = round.winner;
+  if (round.phase !== "finished" || !winner || winnerDismissed) return null;
+
+  const nextAt =
+    round.nextRoundAt ?? (round.finishedAt !== null ? round.finishedAt + 8_000 : null);
+  const secondsLeft = nextAt !== null ? Math.max(0, Math.ceil((nextAt - now) / 1000)) : null;
+  const isYou = winner.kind === "you";
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="winner-title"
+      aria-describedby="winner-desc"
+    >
+      <div className="animate-pop relative w-full max-w-sm overflow-hidden rounded-3xl border border-amber-300/40 bg-gradient-to-b from-[#241a4d] via-[#1a1238] to-[#0f172a] p-5 text-center shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
+        <div className="pointer-events-none absolute inset-x-8 top-0 h-32 rounded-full bg-amber-300/20 blur-3xl" />
+
+        <button
+          type="button"
+          onClick={store.dismissWinner}
+          aria-label="Close winner announcement"
+          className="absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.07] text-white/70 ring-1 ring-white/10 transition active:scale-90"
+        >
+          <IconClose width={15} height={15} />
+        </button>
+
+        <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 via-yellow-400 to-orange-500 text-[#2a1600] shadow-[0_0_34px_rgba(251,191,36,0.65)] ring-4 ring-amber-200/30">
+          <IconTrophy width={30} height={30} />
+        </div>
+
+        <p
+          id="winner-title"
+          className="gold-text relative mt-3 text-4xl font-black tracking-tight drop-shadow-[0_4px_18px_rgba(251,191,36,0.45)]"
+        >
+          BINGO!
+        </p>
+        <p id="winner-desc" className="relative mt-1 text-xs font-bold uppercase tracking-[0.22em] text-white/55">
+          {isYou ? "You won this round" : "Round winner"}
+        </p>
+
+        <div className="relative mt-4 rounded-2xl border border-amber-300/25 bg-white/[0.06] px-4 py-3.5">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-amber-200/70">Winner</p>
+          <p className="mt-0.5 break-words text-2xl font-black leading-tight text-white">{winner.name}</p>
+          <div className="mt-2.5 flex items-center justify-center gap-2">
+            <span className="rounded-full bg-emerald-400/15 px-3 py-1 text-sm font-black text-emerald-300 ring-1 ring-emerald-300/30">
+              Cartela #{winner.cartela ?? "—"}
+            </span>
+            <span className="rounded-full bg-amber-300/10 px-3 py-1 text-[11px] font-bold text-amber-200 ring-1 ring-amber-300/25">
+              {winner.pattern}
+            </span>
+          </div>
+        </div>
+
+        <p className="relative mt-3 text-sm font-extrabold text-emerald-300">
+          {isYou ? `You won ${formatNumber(winner.prize)} ETB` : `Prize: ${formatNumber(winner.prize)} ETB`}
+        </p>
+
+        <div className="relative mt-4 rounded-xl bg-white/[0.05] px-3 py-2.5 ring-1 ring-white/[0.08]">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-200/85">
+            {secondsLeft !== null ? `Next round starts in ${secondsLeft}s` : "Next round is starting soon"}
+          </p>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-amber-300 to-emerald-400 transition-[width] duration-200"
+              style={{
+                width:
+                  secondsLeft !== null && nextAt !== null && round.finishedAt !== null
+                    ? `${Math.min(100, Math.max(0, ((now - round.finishedAt) / Math.max(1, nextAt - round.finishedAt)) * 100))}%`
+                    : "100%",
+              }}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function LiveGameScreen() {
   const { state, store } = useGame();
-  const { round, card, marked, automatic, muted, refreshing } = state;
+  const { round, card, marked, automatic, muted, refreshing, activeCartela } = state;
+  const owned = round.playerCartelas;
 
   const called = round.called;
   const calledSet = new Set(called);
@@ -28,10 +115,10 @@ export function LiveGameScreen() {
   const playersCount =
     round.players.length > 0
       ? round.players.length
-      : Object.keys(round.botCartelas).length + (round.playerCartela !== null ? 1 : 0);
+      : Object.keys(round.botCartelas).length + owned.length;
   const derash = round.derash > 0 ? round.derash : round.stake * Math.max(1, playersCount);
 
-  const isPlayer = round.playerCartela !== null && card !== null;
+  const isPlayer = owned.length > 0 && card !== null;
   const live = round.phase === "live";
   const finished = round.phase === "finished";
 
@@ -41,7 +128,9 @@ export function LiveGameScreen() {
   for (const pattern of markedPatterns) {
     for (const key of patternCellKeys(pattern)) winningCells.add(key);
   }
-  const hasWin = livePatterns.length > 0;
+  const winningCartelas = store.getWinningCartelas();
+  const hasWin = winningCartelas.length > 0;
+  const activePattern = livePatterns[0]?.label ?? (winningCartelas.length > 0 ? `Cartela #${winningCartelas[0]}` : "");
 
   return (
     <div className="animate-rise flex min-h-dvh flex-col px-3 pt-3">
@@ -61,7 +150,7 @@ export function LiveGameScreen() {
           valueClassName="text-[12px]"
         />
         <InfoCard
-          label="Bet"
+          label="Bet (ETB)"
           value={round.stake}
           tone="orange"
           className="px-0.5 py-1.5"
@@ -169,9 +258,39 @@ export function LiveGameScreen() {
                   Your Cartela
                 </p>
                 <span className="rounded-full bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-black text-emerald-300 ring-1 ring-emerald-300/25">
-                  #{round.playerCartela}
+                  #{activeCartela ?? owned[0]}
                 </span>
               </div>
+
+              {owned.length > 1 && (
+                <div className="mb-1.5 grid grid-cols-2 gap-1" role="tablist" aria-label="Your cartelas">
+                  {owned.map((cartela) => {
+                    const active = cartela === activeCartela;
+                    const winning = winningCartelas.includes(cartela);
+                    return (
+                      <button
+                        key={cartela}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => store.setActiveCartela(cartela)}
+                        className={`flex h-7 items-center justify-center gap-1 rounded-lg text-[10px] font-black tabular-nums ring-1 transition active:scale-95 ${
+                          active
+                            ? "bg-emerald-400/20 text-emerald-200 ring-emerald-300/40"
+                            : "bg-white/[0.05] text-white/60 ring-white/10"
+                        }`}
+                      >
+                        Cartela #{cartela}
+                        {winning && (
+                          <span className="rounded-full bg-amber-300 px-1 text-[8px] font-black text-[#2a1600]">
+                            LINE
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <CartelaGrid
                 card={card}
@@ -192,9 +311,9 @@ export function LiveGameScreen() {
                   }`}
                 >
                   {round.winner?.kind === "you"
-                    ? `Bingo! You won ${formatNumber(round.winner.prize)} with ${round.winner.pattern}. Next round is starting...`
+                    ? `Bingo! You won ${formatNumber(round.winner.prize)} ETB on cartela #${round.winner.cartela ?? activeCartela ?? ""} with ${round.winner.pattern}. Next round is starting...`
                     : round.winner
-                      ? `${round.winner.name} won this round. Next round is starting...`
+                      ? `${round.winner.name} won on cartela #${round.winner.cartela ?? "—"} (${round.winner.pattern}). Next round is starting...`
                       : "Round ended. Next round is starting..."}
                 </div>
               ) : (
@@ -208,7 +327,7 @@ export function LiveGameScreen() {
                   }`}
                 >
                   {hasWin && <IconTrophy width={14} height={14} />}
-                  <span>{hasWin ? `BINGO! ${livePatterns[0]?.label ?? ""}` : "BINGO!"}</span>
+                  <span>{hasWin ? `BINGO! ${activePattern}` : "BINGO!"}</span>
                 </button>
               )}
             </div>
@@ -216,7 +335,9 @@ export function LiveGameScreen() {
             <div className="flex flex-1 flex-col items-center justify-center rounded-2xl glass px-2.5 py-4 text-center">
               {finished && (
                 <div className="mb-2 rounded-xl border border-amber-300/25 bg-amber-300/10 px-2 py-1.5 text-[10px] font-bold text-amber-200">
-                  {round.winner ? `${round.winner.name} won • ${round.winner.pattern}` : "Round finished"}
+                  {round.winner
+                    ? `${round.winner.name} won on cartela #${round.winner.cartela ?? "—"} • ${round.winner.pattern}`
+                    : "Round finished"}
                 </div>
               )}
               <span className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-300/10 text-amber-300 ring-1 ring-amber-300/25">
@@ -272,6 +393,9 @@ export function LiveGameScreen() {
           Automatic
         </button>
       </div>
+
+      {/* Winner announcement modal, shown before the next-round countdown */}
+      <WinnerModal />
     </div>
   );
 }

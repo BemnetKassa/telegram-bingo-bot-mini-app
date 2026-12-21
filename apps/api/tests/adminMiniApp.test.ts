@@ -76,7 +76,7 @@ describe("admin Mini App endpoints", () => {
     expect(approve.body.request.status).toBe("approved");
 
     // The player receives a Telegram confirmation when the deposit is approved.
-    expect(notificationsTo(playerTelegramId).some((n) => n.text.includes("deposit of 80 Birr"))).toBe(true);
+    expect(notificationsTo(playerTelegramId).some((n) => n.text.includes("deposit of 80 ETB via Telebirr"))).toBe(true);
 
     const again = await request(instance.app)
       .post(`/api/admin/payments/${requestId}/approve`)
@@ -85,7 +85,7 @@ describe("admin Mini App endpoints", () => {
     expect(again.status).toBe(409);
 
     const me = await request(instance.app).get("/api/me").set("Authorization", `Bearer ${playerToken}`);
-    expect(me.body.balance).toBe(580);
+    expect(me.body.balance).toBe(90);
 
     const audit = await request(instance.app).get("/api/admin/audit").set("Authorization", `Bearer ${adminToken}`);
     expect(audit.status).toBe(200);
@@ -96,7 +96,7 @@ describe("admin Mini App endpoints", () => {
     const created = await request(instance.app)
       .post("/api/bot/payment-request")
       .set(botHeader)
-      .send({ telegramId: playerTelegramId, kind: "deposit", method: "cbebirr", amount: 40 });
+      .send({ telegramId: playerTelegramId, kind: "deposit", method: "telebirr", amount: 40 });
     const requestId = created.body.request.id as string;
 
     const reject = await request(instance.app)
@@ -108,19 +108,34 @@ describe("admin Mini App endpoints", () => {
     expect(notificationsTo(playerTelegramId).some((n) => n.text.includes("Reason: Reference not found"))).toBe(true);
   });
 
+  it("rejects deposits made with any method other than Telebirr", async () => {
+    const created = await request(instance.app)
+      .post("/api/bot/payment-request")
+      .set(botHeader)
+      .send({ telegramId: playerTelegramId, kind: "deposit", method: "cbebirr", amount: 40 });
+    expect(created.status).toBe(400);
+    expect(created.body.error.code).toBe("VALIDATION");
+
+    const manual = await request(instance.app)
+      .post("/api/bot/payment-request")
+      .set(botHeader)
+      .send({ telegramId: playerTelegramId, kind: "deposit", method: "manual", amount: 40 });
+    expect(manual.status).toBe(400);
+  });
+
   it("lets an admin adjust a player balance by Telegram ID", async () => {
     const res = await request(instance.app)
       .post("/api/admin/adjust")
       .set("Authorization", `Bearer ${adminToken}`)
       .send({ targetTelegramId: playerTelegramId, amount: -50, reason: "Correction", idempotencyKey: "adjust-1" });
     expect(res.status).toBe(200);
-    expect(res.body.balance).toBe(530);
+    expect(res.body.balance).toBe(40);
 
     const duplicate = await request(instance.app)
       .post("/api/admin/adjust")
       .set("Authorization", `Bearer ${adminToken}`)
       .send({ targetTelegramId: playerTelegramId, amount: -50, reason: "Correction", idempotencyKey: "adjust-1" });
     expect(duplicate.status).toBe(200);
-    expect(duplicate.body).toMatchObject({ duplicate: true, balance: 530 });
+    expect(duplicate.body).toMatchObject({ duplicate: true, balance: 40 });
   });
 });

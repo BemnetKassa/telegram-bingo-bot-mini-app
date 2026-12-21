@@ -205,7 +205,7 @@ export function AdminScreen({ api }: { api: AdminApi }) {
       });
       haptic("success");
       store.showToast(
-        `Balance updated for ID ${targetTelegramId}: ${formatNumber(res.balance)} coins.`,
+        `Balance updated for ID ${targetTelegramId}: ${formatNumber(res.balance)} ETB.`,
         "success",
       );
       setAdjustAmount("");
@@ -324,7 +324,7 @@ export function AdminScreen({ api }: { api: AdminApi }) {
                     >
                       {formatNumber(req.amount)}
                       <span className="block text-right text-[9px] font-bold uppercase tracking-wide text-white/35">
-                        {req.kind === "deposit" ? "coins in" : "coins out"}
+                        {req.kind === "deposit" ? "ETB in" : "ETB out"}
                       </span>
                     </p>
                   </div>

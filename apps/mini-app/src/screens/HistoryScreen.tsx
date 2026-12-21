@@ -1,5 +1,5 @@
 import { useGame } from "../store/gameStore";
-import { formatDateTime, formatNumber } from "../utils/format";
+import { formatDateTime, formatEtb } from "../utils/format";
 import { IconHistory, IconRefresh, IconTicket } from "../components/Icons";
 
 function SummaryStat(props: { label: string; value: string; accent: string }) {
@@ -45,7 +45,7 @@ export function HistoryScreen() {
       <div className="mt-4 grid grid-cols-3 gap-2">
         <SummaryStat label="Played" value={String(finished.length)} accent="text-cyan-300" />
         <SummaryStat label="Wins" value={String(wins.length)} accent="text-emerald-300" />
-        <SummaryStat label="Total Won" value={formatNumber(totalWon)} accent="text-amber-300" />
+        <SummaryStat label="Total Won" value={formatEtb(totalWon)} accent="text-amber-300" />
       </div>
 
       {finished.length === 0 ? (
@@ -87,7 +87,7 @@ export function HistoryScreen() {
                   Cartela #{entry.cartela}
                 </p>
                 <p className="mt-0.5 truncate text-[10px] font-semibold text-white/45">
-                  {entry.gameId} • Stake {entry.stake} •{" "}
+                  {entry.gameId} • Stake {entry.stake} ETB •{" "}
                   {formatDateTime(timestamp(entry.finishedAt ?? entry.startedAt))}
                 </p>
                 {entry.status === "won" ? (
@@ -105,11 +105,11 @@ export function HistoryScreen() {
               <div className="shrink-0 text-right">
                 {entry.status === "won" ? (
                   <span className="rounded-full bg-emerald-400/15 px-2.5 py-1 text-[11px] font-black text-emerald-300 ring-1 ring-emerald-300/25">
-                    +{formatNumber(entry.prize)}
+                    +{formatEtb(entry.prize)}
                   </span>
                 ) : (
                   <span className="rounded-full bg-rose-400/10 px-2.5 py-1 text-[11px] font-black text-rose-300/90 ring-1 ring-rose-300/20">
-                    -{formatNumber(entry.stake)}
+                    -{formatEtb(entry.stake)}
                   </span>
                 )}
               </div>

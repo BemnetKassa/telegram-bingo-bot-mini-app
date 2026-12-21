@@ -4,6 +4,7 @@ import {
   BOARD_SIZE,
   CARTELA_COUNT,
   FREE_MARK,
+  MAX_CARTELAS_PER_PLAYER,
   WIN_PATTERNS,
   applyCalledNumbers,
   ballLabel,
@@ -21,6 +22,11 @@ function blankMarks(): Marks {
 }
 
 describe("deterministic cartela generation", () => {
+  it("uses the 600-cartela pool and the 2-cartela per-round limit", () => {
+    expect(CARTELA_COUNT).toBe(600);
+    expect(MAX_CARTELAS_PER_PLAYER).toBe(2);
+  });
+
   it("Cartela #38 always produces the exact same card", () => {
     const a = generateCartela(38);
     const b = generateCartela(38);
@@ -53,6 +59,15 @@ describe("deterministic cartela generation", () => {
       });
     }
   });
+
+  it("generates 600 unique cartelas", () => {
+    const signatures = new Set<string>();
+    for (let cartela = 1; cartela <= CARTELA_COUNT; cartela += 1) {
+      const card = generateCartela(cartela);
+      signatures.add(card.map((row) => row.join(",")).join("|"));
+    }
+    expect(signatures.size).toBe(CARTELA_COUNT);
+  });
 });
 
 describe("ball helpers", () => {
@@ -71,7 +86,7 @@ describe("ball helpers", () => {
   });
 });
 
-describe("marks and win patterns", () => {
+describe("marks and line-only win patterns", () => {
   it("only the FREE centre is pre-marked", () => {
     const marks = createEmptyMarks();
     expect(marks[2][2]).toBe(true);
@@ -101,16 +116,20 @@ describe("marks and win patterns", () => {
     expect(marks[1][1]).toBe(false);
   });
 
-  it("detects every row as a winning pattern", () => {
+  it("detects every row as a winning pattern (FREE centre counts)", () => {
     for (let row = 0; row < 5; row += 1) {
       const marks = blankMarks();
       for (let col = 0; col < 5; col += 1) marks[row][col] = true;
       const ids = findWinningPatterns(marks).map((p) => p.id);
       expect(ids).toContain(`row-${row + 1}`);
     }
+    const card = generateCartela(38);
+    const row = card[2].map((_, c) => [2, c] as const).filter(([, c]) => c !== 2);
+    const called = row.map(([r, c]) => card[r][c]);
+    expect(findWinningPatterns(marksFromCalled(card, called)).map((p) => p.label)).toContain("Row 3");
   });
 
-  it("detects every column as a winning pattern", () => {
+  it("detects every column as a winning pattern (FREE centre counts)", () => {
     for (let col = 0; col < 5; col += 1) {
       const marks = blankMarks();
       for (let row = 0; row < 5; row += 1) marks[row][col] = true;
@@ -119,7 +138,7 @@ describe("marks and win patterns", () => {
     }
   });
 
-  it("detects both diagonals", () => {
+  it("detects both diagonals (FREE centre counts)", () => {
     const main = blankMarks();
     const anti = blankMarks();
     for (let i = 0; i < 5; i += 1) {
@@ -128,29 +147,40 @@ describe("marks and win patterns", () => {
     }
     expect(findWinningPatterns(main).map((p) => p.id)).toContain("diag-main");
     expect(findWinningPatterns(anti).map((p) => p.id)).toContain("diag-anti");
+
+    const centreCounts = blankMarks();
+    for (let i = 0; i < 5; i += 1) {
+      if (i !== 2) centreCounts[i][i] = true;
+    }
+    expect(findWinningPatterns(centreCounts).map((p) => p.id)).toContain("diag-main");
+
+    centreCounts[0][0] = false;
+    expect(findWinningPatterns(centreCounts).map((p) => p.id)).not.toContain("diag-main");
   });
 
-  it("detects four corners", () => {
-    const marks = blankMarks();
-    marks[0][0] = true;
-    marks[0][4] = true;
-    marks[4][0] = true;
-    marks[4][4] = true;
-    expect(findWinningPatterns(marks).map((p) => p.id)).toEqual(["four-corners"]);
+  it("defines exactly rows, columns and diagonals — no four-corners or full-house patterns", () => {
+    expect(WIN_PATTERNS).toHaveLength(12);
+    expect(WIN_PATTERNS.map((p) => p.id).some((id) => /corner|full/i.test(id))).toBe(false);
+
+    const corners = blankMarks();
+    corners[0][0] = true;
+    corners[0][4] = true;
+    corners[4][0] = true;
+    corners[4][4] = true;
+    expect(findWinningPatterns(corners)).toEqual([]);
+
+    const full = blankMarks().map((row) => row.map(() => true));
+    expect(isFullHouse(full)).toBe(true);
+    // Full house still only satisfies the ordinary complete lines.
+    expect(findWinningPatterns(full)).toHaveLength(WIN_PATTERNS.length);
   });
 
-  it("detects multiple simultaneous wins and full house", () => {
+  it("detects multiple simultaneous line wins", () => {
     const marks = blankMarks();
     marks[0] = [true, true, true, true, true];
     marks[2][2] = true;
     for (let i = 0; i < 5; i += 1) marks[i][2] = true;
     const patterns = findWinningPatterns(marks);
     expect(patterns.map((p) => p.id)).toEqual(expect.arrayContaining(["row-1", "col-3"]));
-    expect(WIN_PATTERNS).toHaveLength(13);
-    expect(isFullHouse(marks)).toBe(false);
-
-    const full = blankMarks().map((row) => row.map(() => true));
-    expect(isFullHouse(full)).toBe(true);
-    expect(findWinningPatterns(full)).toHaveLength(WIN_PATTERNS.length);
   });
 });
