@@ -247,7 +247,7 @@ describe("phone registration, deposits and withdrawals", () => {
     expect(profile.body.phone).toBe("+251977777777");
   });
 
-  it("counts finished 433Bingo rounds (not legacy rooms) toward the withdrawal requirement", async () => {
+  it("counts finished JAH BINGO rounds (not legacy rooms) toward the withdrawal requirement", async () => {
     const telegramId = 810007;
     await registerFromBot(instance, telegramId, "BingoPlayer");
     await registerPhone(instance, telegramId, "0944444444");

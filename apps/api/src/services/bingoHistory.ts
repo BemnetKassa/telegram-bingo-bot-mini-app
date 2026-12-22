@@ -32,7 +32,7 @@ function iso(value: Date | string | null): string | null {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
-/** Completed (and live) 433Bingo entries for one player, newest first. */
+/** Completed (and live) JAH BINGO entries for one player, newest first. */
 export async function listBingoHistory(db: Db, userId: string, limit = 30): Promise<BingoHistoryEntry[]> {
   const capped = Math.min(Math.max(1, Math.floor(Number.isFinite(limit) ? limit : 30)), 100);
   const res = await db.query<HistoryQueryRow>(

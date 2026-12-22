@@ -1,5 +1,5 @@
 /**
- * Mini App facade over the shared 433Bingo math. The API game engine imports
+ * Mini App facade over the shared JAH BINGO math. The API game engine imports
  * the exact same functions from `@bingo/shared`, so previews, daubs and
  * server-side claim validation can never disagree on a cartela.
  */

@@ -29,7 +29,7 @@ export function HomeScreen() {
               B
             </span>
           </div>
-          <h1 className="gold-text text-xl font-black tracking-tight">433Bingo</h1>
+          <h1 className="gold-text text-xl font-black tracking-tight">JAH BINGO</h1>
         </div>
         <button
           type="button"
@@ -45,7 +45,7 @@ export function HomeScreen() {
       <section className="mt-8 text-center">
         <p className="text-2xl font-bold tracking-tight text-white">Welcome to</p>
         <h2 className="gold-text mt-1 text-5xl font-black tracking-tight drop-shadow-[0_4px_24px_rgba(251,191,36,0.35)]">
-          433Bingo
+          JAH BINGO
         </h2>
         <p className="mx-auto mt-2.5 max-w-[270px] text-xs font-medium leading-relaxed text-white/50">
           Join the 10 ETB table, pick up to {MAX_CARTELAS_PER_PLAYER} cartelas and complete one line to win the Derash.
@@ -88,7 +88,7 @@ export function HomeScreen() {
       </section>
 
       {/* Stats */}
-      <section className="mt-5 rounded-3xl glass p-4" aria-label="433Bingo stats">
+      <section className="mt-5 rounded-3xl glass p-4" aria-label="JAH BINGO stats">
         <div className="grid grid-cols-3 divide-x divide-white/10">
           <Stat
             icon={<IconUsers width={17} height={17} />}

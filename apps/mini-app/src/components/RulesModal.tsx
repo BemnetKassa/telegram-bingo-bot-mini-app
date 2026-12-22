@@ -53,7 +53,7 @@ export function RulesModal() {
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300/80">433Bingo</p>
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300/80">JAH BINGO</p>
             <h2 id="rules-title" className="mt-0.5 text-xl font-black text-white">
               How to Play
             </h2>

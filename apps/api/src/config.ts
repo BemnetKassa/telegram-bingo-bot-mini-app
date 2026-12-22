@@ -59,7 +59,7 @@ export interface AppConfig {
   botUsername?: string;
   callIntervalMs?: number;
   intermissionMs?: number;
-  /** 433Bingo table timing: how long the cartela registration window stays open. */
+  /** JAH BINGO table timing: how long the cartela registration window stays open. */
   bingoRegistrationMs: number;
   bingoCallMinMs?: number;
   bingoCallMaxMs?: number;

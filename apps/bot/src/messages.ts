@@ -109,9 +109,9 @@ export interface BotMessages {
 }
 
 const en: BotMessages = {
-  playButton: "🎱 Play Bingo",
+  playButton: "🎱 Play JAH BINGO",
   start: [
-    "🎱 <b>Welcome to Bingo!</b>",
+    "🎱 <b>Welcome to JAH BINGO!</b>",
     "",
     "Play live 75-ball bingo against other players — register with your phone number, top up via Telebirr, and win ETB.",
     "",
@@ -271,9 +271,9 @@ const en: BotMessages = {
 };
 
 const am: BotMessages = {
-  playButton: "🎱 ቢንጎ ተጫወት",
+  playButton: "🎱 JAH BINGO ተጫወት",
   start: [
-    "🎱 <b>እንኳን ወደ ቢንጎ በደህና መጡ!</b>",
+    "🎱 <b>እንኳን ወደ JAH BINGO በደህና መጡ!</b>",
     "",
     "ከሌሎች ተጫዋቾች ጋር የቀጥታ 75-ኳስ ቢንጎ ይጫወቱ — በስልክ ቁጥር ይመዝገቡ፣ በቴሌብር ገንዘብ ያስገቡ እና ብር ያሸንፉ።",
     "",

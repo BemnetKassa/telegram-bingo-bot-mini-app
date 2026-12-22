@@ -29,7 +29,7 @@ export function HistoryScreen() {
       <header className="flex items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-black tracking-tight text-white">Game History</h1>
-          <p className="mt-0.5 text-xs text-white/45">Your recent 433Bingo rounds</p>
+          <p className="mt-0.5 text-xs text-white/45">Your recent JAH BINGO rounds</p>
         </div>
         <button
           type="button"

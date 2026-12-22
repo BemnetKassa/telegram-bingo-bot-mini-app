@@ -120,7 +120,7 @@ interface PendingClaim {
 }
 
 /**
- * Real-time 433Bingo transport backed by the API's Socket.IO `/bingo`
+ * Real-time JAH BINGO transport backed by the API's Socket.IO `/bingo`
  * namespace. Implements the same `GameService` boundary as `MockGameService`
  * so the store and screens stay transport-agnostic.
  *

@@ -1,5 +1,5 @@
 /**
- * Wire protocol for the real-time 433Bingo game (Socket.IO namespace `/bingo`)
+ * Wire protocol for the real-time JAH BINGO game (Socket.IO namespace `/bingo`)
  * and its REST recovery endpoints. Shared by the API engine/gateway and the
  * Mini App client so both sides always agree on snapshot shapes.
  */

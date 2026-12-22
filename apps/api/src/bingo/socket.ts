@@ -25,7 +25,7 @@ function reply<T>(ack: Ack<T> | undefined, result: T): T {
 const userChannel = (userId: string) => `user:${userId}`;
 
 /**
- * Socket.IO gateway for 433Bingo on the `/bingo` namespace.
+ * Socket.IO gateway for JAH BINGO on the `/bingo` namespace.
  *
  * - Authenticates the handshake with the same session JWT as the REST API.
  * - A socket "watches" the 10 ETB stake table.

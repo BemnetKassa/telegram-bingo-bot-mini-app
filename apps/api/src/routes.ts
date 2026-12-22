@@ -225,7 +225,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
     res.json({ rows: await getUserHistory(db, session.id, Number.isFinite(limit) ? limit : 20) });
   });
 
-  // --------------------------------------------------------------- 433Bingo
+  // --------------------------------------------------------------- JAH BINGO
   // REST recovery/history endpoints; live state and actions travel over the
   // `/bingo` Socket.IO namespace (see src/bingo/socket.ts).
   router.get("/bingo/state", requireAuth, async (req, res) => {

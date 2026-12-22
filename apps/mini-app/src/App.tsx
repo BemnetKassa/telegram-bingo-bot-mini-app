@@ -96,7 +96,7 @@ function Splash() {
         </span>
       </div>
       <div>
-        <h1 className="gold-text text-3xl font-black tracking-tight">433Bingo</h1>
+        <h1 className="gold-text text-3xl font-black tracking-tight">JAH BINGO</h1>
         <div className="mt-3 flex justify-center gap-1.5">
           {letters.map((letter, index) => (
             <span

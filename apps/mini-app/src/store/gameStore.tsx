@@ -786,7 +786,7 @@ export class GameStore {
   openDeposit = (): void => {
     const bot = this.state.config?.botUsername;
     if (!bot) {
-      this.showToast("Open the 433Bingo Telegram bot menu to deposit or withdraw.", "info");
+      this.showToast("Open the JAH BINGO Telegram bot menu to deposit or withdraw.", "info");
       return;
     }
     haptic("light");

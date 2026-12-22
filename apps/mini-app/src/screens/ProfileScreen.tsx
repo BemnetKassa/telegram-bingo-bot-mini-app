@@ -45,7 +45,7 @@ export function ProfileScreen() {
     <div className="animate-rise px-4 pb-28 pt-4">
       <header>
         <h1 className="text-xl font-black tracking-tight text-white">Profile</h1>
-        <p className="mt-0.5 text-xs text-white/45">Your 433Bingo player card</p>
+        <p className="mt-0.5 text-xs text-white/45">Your JAH BINGO player card</p>
       </header>
 
       <section className="mt-4 flex items-center gap-4 rounded-3xl glass-gold p-4">
@@ -112,7 +112,7 @@ export function ProfileScreen() {
             B
           </span>
         </div>
-        <p className="gold-text mt-2 text-sm font-black">433Bingo</p>
+        <p className="gold-text mt-2 text-sm font-black">JAH BINGO</p>
         <p className="mt-1 text-[10px] text-white/40">Mini App v1.0.0 • Live server</p>
         <p className="mt-2 text-[10px] leading-relaxed text-white/35">
           Playable inside Telegram. ETB balances, deposits and withdrawals are for demo play only.

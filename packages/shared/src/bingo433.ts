@@ -3,7 +3,7 @@ import { xmur3 } from "./rng";
 import type { BingoCard } from "./types";
 
 /**
- * 433Bingo rules: deterministic cartelas keyed by cartela number, marking
+ * JAH BINGO rules: deterministic cartelas keyed by cartela number, marking
  * helpers and win-pattern checks (rows, columns and diagonals only — the
  * centre FREE space counts; four corners and full house do not win).
  * Shared by the API game engine (server-side validation/settlement) and the

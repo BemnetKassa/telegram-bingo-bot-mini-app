@@ -22,7 +22,7 @@ import { AppError } from "../errors";
 import { moveCoins } from "../services/wallet";
 
 /**
- * Server-authoritative 433Bingo game engine.
+ * Server-authoritative JAH BINGO game engine.
  *
  * One stake table (Play 10 ETB) runs a continuous loop: registration
  * (countdown + up to two cartela reservations per player) -> live (random
