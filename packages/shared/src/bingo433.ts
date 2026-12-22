@@ -4,7 +4,8 @@ import type { BingoCard } from "./types";
 
 /**
  * 433Bingo rules: deterministic cartelas keyed by cartela number, marking
- * helpers and win-pattern checks (rows, columns, diagonals, four corners).
+ * helpers and win-pattern checks (rows, columns and diagonals only — the
+ * centre FREE space counts; four corners and full house do not win).
  * Shared by the API game engine (server-side validation/settlement) and the
  * Mini App (preview, auto-daub, claim UI) so both always agree on every card.
  */

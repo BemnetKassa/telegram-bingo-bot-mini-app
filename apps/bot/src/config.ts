@@ -14,7 +14,6 @@ export interface BotConfig {
   supportContact?: string;
   adminUsername?: string;
   telebirrNumber?: string;
-  cbebirrNumber?: string;
   webhook?: WebhookConfig;
   nodeEnv: string;
 }
@@ -75,7 +74,6 @@ export function loadBotConfig(env: NodeJS.ProcessEnv = process.env): BotConfig {
     supportContact: trimEnv(env.SUPPORT_CONTACT) || undefined,
     adminUsername: trimEnv(env.ADMIN_USERNAME).replace(/^@/, "") || undefined,
     telebirrNumber: trimEnv(env.TELEBIRR_NUMBER) || undefined,
-    cbebirrNumber: trimEnv(env.CBEBIRR_NUMBER) || undefined,
     webhook,
     nodeEnv,
   };

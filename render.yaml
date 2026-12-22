@@ -31,7 +31,7 @@ services:
       - key: TELEGRAM_INITDATA_MAX_AGE_SECONDS
         value: "86400"
       - key: STARTING_GRANT
-        value: "500"
+        value: "10"
       - key: DAILY_BONUS
         value: "100"
       - key: REFERRAL_BONUS
@@ -73,5 +73,3 @@ services:
         value: PlayBingoWithUsbot
       - key: TELEBIRR_NUMBER
         value: "0900000000"
-      - key: CBEBIRR_NUMBER
-        value: "1000000000000"

@@ -29,7 +29,7 @@ import { moveCoins } from "../services/wallet";
  * calls every ~3-4s; the first complete line wins the Derash) -> finished
  * (result pause + winner screen) -> next registration.
  *
- * Everything that touches coins or results is persisted in Postgres/PGlite:
+ * Everything that touches ETB balances or results is persisted in Postgres/PGlite:
  * buy-ins are debited atomically when registration closes, payouts are
  * credited with idempotency keys, and an interrupted round is cancelled and
  * refunded on the next boot.
