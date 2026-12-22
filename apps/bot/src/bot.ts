@@ -85,6 +85,22 @@ function registerOnlyKeyboard(m: BotMessages) {
   return Markup.inlineKeyboard([[Markup.button.callback(m.registerButton, "menu:register")]]);
 }
 
+function withdrawMethodKeyboard(m: BotMessages) {
+  return Markup.inlineKeyboard([
+    [
+      Markup.button.callback(m.withdrawTelebirrButton, "withdraw:telebirr"),
+      Markup.button.callback(m.withdrawCancelButton, "withdraw:cancel"),
+    ],
+  ]);
+}
+
+function withdrawConfirmKeyboard(m: BotMessages) {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback(m.withdrawConfirmButton, "withdraw:confirm")],
+    [Markup.button.callback(m.withdrawCancelButton, "withdraw:cancel")],
+  ]);
+}
+
 /**
  * Telegram only allows `request_contact` buttons in reply keyboards, not inline
  * keyboards, so the phone prompt uses a one-time reply keyboard. Players can
@@ -160,7 +176,8 @@ const SUPPORT_PENDING_TTL_MS = 30 * 60 * 1000;
 type PendingAction =
   | { kind: "register"; at: number }
   | { kind: "deposit_amount"; method: "telebirr"; at: number }
-  | { kind: "withdraw_amount"; at: number };
+  | { kind: "withdraw_phone"; at: number }
+  | { kind: "withdraw_confirm"; amount: number; phone: string; enteredPhone: string; at: number };
 
 function isFresh(at: number, ttl = PENDING_TTL_MS): boolean {
   return Date.now() - at < ttl;
@@ -418,8 +435,114 @@ export function createBot(config: BotConfig): Telegraf {
       await ctx.reply(m.withdrawLocked(played, min), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
       return;
     }
-    pending.set(from.id, { kind: "withdraw_amount", at: Date.now() });
-    await ctx.reply(m.withdrawAskAmount(profile.balance ?? 0), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+    if ((profile.balance ?? 0) <= 0) {
+      await ctx.reply(m.withdrawNotEnough, { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+      return;
+    }
+    pending.delete(from.id);
+    await ctx.reply(`${m.withdrawTitle}\n\n${m.withdrawChooseMethod}`, {
+      parse_mode: "HTML",
+      ...withdrawMethodKeyboard(m),
+    });
+  });
+
+  bot.action("withdraw:telebirr", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    await ctx.answerCbQuery();
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    if (!profile?.found || !profile.registered) {
+      await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
+      return;
+    }
+    const played = profile.gamesPlayed ?? 0;
+    const min = profile.minGamesForWithdraw ?? 10;
+    if (played < min) {
+      await ctx.reply(m.withdrawLocked(played, min), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+      return;
+    }
+    if ((profile.balance ?? 0) <= 0) {
+      await ctx.reply(m.withdrawNotEnough, { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+      return;
+    }
+    pending.set(from.id, { kind: "withdraw_phone", at: Date.now() });
+    await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => undefined);
+    await ctx.reply(m.withdrawAskPhone, { parse_mode: "HTML" });
+  });
+
+  bot.action("withdraw:cancel", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    await ctx.answerCbQuery();
+    pending.delete(from.id);
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    await ctx
+      .editMessageText(m.withdrawCancelled, {
+        parse_mode: "HTML",
+        ...backToMenuKeyboard(m),
+      })
+      .catch(async () => {
+        await ctx.reply(m.withdrawCancelled, { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+      });
+  });
+
+  bot.action("withdraw:confirm", async (ctx) => {
+    const from = ctx.from;
+    if (!from) return;
+    const profile = await profileFor(from.id);
+    const m = messages[langFor(profile, ctx)];
+    const action = pending.get(from.id);
+    if (!action || action.kind !== "withdraw_confirm" || !isFresh(action.at)) {
+      pending.delete(from.id);
+      await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => undefined);
+      await ctx.answerCbQuery(m.withdrawExpired, { show_alert: true });
+      return;
+    }
+    await ctx.answerCbQuery();
+    // Clear the pending confirmation before submitting so a double tap cannot
+    // create two withdrawal requests.
+    pending.delete(from.id);
+    try {
+      const created = await createPaymentRequest(config, {
+        telegramId: from.id,
+        kind: "withdrawal",
+        method: "telebirr",
+        amount: action.amount,
+        phone: action.phone,
+      });
+      const userLang = profile?.language ?? detectLang(from.language_code);
+      const userMessages = messages[userLang];
+      const success = userMessages.withdrawCreated(action.amount, created.request.phone);
+      await ctx
+        .editMessageText(success, {
+          parse_mode: "HTML",
+          ...backToMenuKeyboard(userMessages),
+        })
+        .catch(async () => {
+          await ctx.reply(success, { parse_mode: "HTML", ...backToMenuKeyboard(userMessages) });
+        });
+      const adminProfile = profile ?? (await profileFor(from.id));
+      if (adminProfile?.found) await notifyAdminNewRequest(created.request, adminProfile, m);
+    } catch (err) {
+      await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => undefined);
+      if (err instanceof BotApiError) {
+        if (err.code === "INSUFFICIENT_FUNDS") {
+          await ctx.reply(m.withdrawNotEnough, { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+          return;
+        }
+        if (err.code === "WITHDRAW_LOCKED") {
+          const latest = await profileFor(from.id);
+          await ctx.reply(
+            m.withdrawLocked(latest?.gamesPlayed ?? 0, latest?.minGamesForWithdraw ?? 10),
+            { parse_mode: "HTML", ...backToMenuKeyboard(m) },
+          );
+          return;
+        }
+      }
+      await replyError(ctx, m, err);
+    }
   });
 
   // --------------------------------------------------------- menu: invite
@@ -728,45 +851,54 @@ export function createBot(config: BotConfig): Telegraf {
         return;
       }
 
-      if (action.kind === "withdraw_amount") {
-        const amount = parseWholeAmount(text);
-        if (amount === null) {
-          await ctx.reply(m.amountInvalid);
+      if (action.kind === "withdraw_phone") {
+        const phone = normalizePhoneInput(text);
+        if (!phone) {
+          await ctx.reply(m.withdrawPhoneInvalid);
           return;
         }
-        pending.delete(from.id);
         try {
           const profile = await fetchProfile(config, from.id);
-          const created = await createPaymentRequest(config, {
-            telegramId: from.id,
-            kind: "withdrawal",
-            method: "manual",
-            amount,
-          });
-          const userLang = profile.language ?? "en";
-          const userMessages = messages[userLang];
-          await ctx.reply(userMessages.withdrawCreated(amount, created.request.phone), {
-            parse_mode: "HTML",
-            ...backToMenuKeyboard(userMessages),
-          });
-          if (profile.found) await notifyAdminNewRequest(created.request, profile, m);
-        } catch (err) {
-          if (err instanceof BotApiError) {
-            if (err.code === "INSUFFICIENT_FUNDS") {
-              await ctx.reply(m.withdrawNotEnough);
-              return;
-            }
-            if (err.code === "WITHDRAW_LOCKED") {
-              const profile = await profileFor(from.id);
-              await ctx.reply(
-                m.withdrawLocked(profile?.gamesPlayed ?? 0, profile?.minGamesForWithdraw ?? 10),
-                { parse_mode: "HTML" },
-              );
-              return;
-            }
+          if (!profile.found || !profile.registered) {
+            pending.delete(from.id);
+            await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
+            return;
           }
+          const played = profile.gamesPlayed ?? 0;
+          const min = profile.minGamesForWithdraw ?? 10;
+          if (played < min) {
+            pending.delete(from.id);
+            await ctx.reply(m.withdrawLocked(played, min), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+            return;
+          }
+          const amount = Math.floor(profile.balance ?? 0);
+          if (amount <= 0) {
+            pending.delete(from.id);
+            await ctx.reply(m.withdrawNotEnough, { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+            return;
+          }
+          const enteredPhone = text.trim();
+          pending.set(from.id, {
+            kind: "withdraw_confirm",
+            amount,
+            phone,
+            enteredPhone,
+            at: Date.now(),
+          });
+          const userMessages = messages[profile.language ?? detectLang(from.language_code)];
+          await ctx.reply(userMessages.withdrawConfirm(amount, escapeHtml(enteredPhone)), {
+            parse_mode: "HTML",
+            ...withdrawConfirmKeyboard(userMessages),
+          });
+        } catch (err) {
           await replyError(ctx, m, err);
         }
+        return;
+      }
+
+      if (action.kind === "withdraw_confirm") {
+        // A confirmation can only be submitted through its buttons.
+        await ctx.reply(m.withdrawAskPhone, { parse_mode: "HTML" });
         return;
       }
     }

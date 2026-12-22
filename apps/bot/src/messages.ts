@@ -64,7 +64,15 @@ export interface BotMessages {
   // withdraw
   withdrawTitle: string;
   withdrawLocked: (played: number, min: number) => string;
-  withdrawAskAmount: (balance: number) => string;
+  withdrawChooseMethod: string;
+  withdrawTelebirrButton: string;
+  withdrawCancelButton: string;
+  withdrawConfirmButton: string;
+  withdrawAskPhone: string;
+  withdrawPhoneInvalid: string;
+  withdrawConfirm: (amount: number, phone: string) => string;
+  withdrawCancelled: string;
+  withdrawExpired: string;
   withdrawCreated: (amount: number, phone: string) => string;
   withdrawNotEnough: string;
   // instruction
@@ -200,8 +208,23 @@ const en: BotMessages = {
   withdrawTitle: "💸 <b>Withdraw</b>",
   withdrawLocked: (played, min) =>
     `❌ New players must play at least ${min} games before withdrawing.\n\nGames played: ${played}/${min}`,
-  withdrawAskAmount: (balance) =>
-    `💸 <b>Withdraw</b>\n\nBalance: <b>${balance.toLocaleString("en-US")}</b> ETB\n\nType the amount (ETB) you want to withdraw:`,
+  withdrawChooseMethod: "Choose a withdrawal method:",
+  withdrawTelebirrButton: "📱 Telebirr",
+  withdrawCancelButton: "❌ Cancel",
+  withdrawConfirmButton: "✅ Confirm Withdrawal",
+  withdrawAskPhone: "📱 Please enter the Telebirr phone number where you want to receive your withdrawal.",
+  withdrawPhoneInvalid: "⚠️ Enter a valid Telebirr phone number like 09xxxxxxxx.",
+  withdrawConfirm: (amount, phone) =>
+    [
+      "💸 <b>Confirm withdrawal</b>",
+      "",
+      `Withdrawal amount: <b>${amount.toLocaleString("en-US")}</b> ETB`,
+      `Telebirr number: <code>${phone}</code>`,
+      "",
+      "Please confirm the details above.",
+    ].join("\n"),
+  withdrawCancelled: "❌ Withdrawal cancelled.",
+  withdrawExpired: "⚠️ This withdrawal request has expired. Please start again from Withdraw.",
   withdrawCreated: (amount, phone) =>
     `✅ Withdrawal request of ${amount.toLocaleString("en-US")} ETB to ${phone} received. An admin will process it manually.`,
   withdrawNotEnough: "⚠️ You don't have enough ETB.",
@@ -347,8 +370,23 @@ const am: BotMessages = {
   withdrawTitle: "💸 <b>ገንዘብ ማውጣት</b>",
   withdrawLocked: (played, min) =>
     `❌ አዲስ ተጠቃሚዎች ገንዘብ ለማውጣት ቢያንስ ${min} ጨዋታዎችን መጫወት አለባቸው።\n\nየተጫወቷቸው ጨዋታዎች: ${played}/${min}`,
-  withdrawAskAmount: (balance) =>
-    `💸 <b>ገንዘብ ማውጣት</b>\n\nቀሪ ሂሳብ: <b>${balance.toLocaleString("en-US")}</b> ብር\n\nማውጣት የሚፈልጉትን መጠን (በብር) ይጻፉ፦`,
+  withdrawChooseMethod: "የማውጣት ዘዴ ይምረጡ፦",
+  withdrawTelebirrButton: "📱 ቴሌብር",
+  withdrawCancelButton: "❌ ሰርዝ",
+  withdrawConfirmButton: "✅ ማውጣቱን አረጋግጥ",
+  withdrawAskPhone: "📱 ገንዘብዎን ለመቀበል የሚፈልጉትን የቴሌብር ስልክ ቁጥር ያስገቡ።",
+  withdrawPhoneInvalid: "⚠️ ትክክለኛ የቴሌብር ስልክ ቁጥር ያስገቡ (ለምሳሌ 09xxxxxxxx)።",
+  withdrawConfirm: (amount, phone) =>
+    [
+      "💸 <b>ማውጣቱን ያረጋግጡ</b>",
+      "",
+      `የማውጣት መጠን: <b>${amount.toLocaleString("en-US")}</b> ብር`,
+      `የቴሌብር ቁጥር: <code>${phone}</code>`,
+      "",
+      "እባክዎ ከላይ ያለው መረጃ ትክክል መሆኑን ያረጋግጡ።",
+    ].join("\n"),
+  withdrawCancelled: "❌ ገንዘብ ማውጣት ተሰርዟል።",
+  withdrawExpired: "⚠️ ይህ የማውጣት ጥያቄ ጊዜው አልፏል። እባክዎ ከገንዘብ ማውጣት እንደገና ይጀምሩ።",
   withdrawCreated: (amount, phone) =>
     `✅ የ${amount.toLocaleString("en-US")} ብር ወደ ${phone} የማውጣት ጥያቄ ተቀብሏል። አስተዳዳሪው በእጅ ያስተካክለዋል።`,
   withdrawNotEnough: "⚠️ በቂ ብር የለዎትም።",

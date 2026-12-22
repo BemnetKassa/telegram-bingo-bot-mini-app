@@ -220,6 +220,33 @@ describe("phone registration, deposits and withdrawals", () => {
     expect(after.body.entries[0]).toMatchObject({ type: "withdrawal", amount: -10, balanceAfter: 0 });
   });
 
+  it("sends withdrawals to any valid Telebirr number chosen by the player", async () => {
+    const telegramId = 810009;
+    await registerFromBot(instance, telegramId, "CustomDestination");
+    await registerPhone(instance, telegramId, "0977777777");
+    await insertFinishedGames(instance, telegramId, 10);
+
+    const created = await createRequest(instance, {
+      telegramId,
+      kind: "withdrawal",
+      method: "telebirr",
+      amount: 10,
+      phone: "0988 888 888",
+    });
+    expect(created.status).toBe(200);
+    expect(created.body.request).toMatchObject({
+      kind: "withdrawal",
+      method: "telebirr",
+      status: "pending",
+      phone: "+251988888888",
+      amount: 10,
+    });
+
+    // The destination number differs from the registered phone.
+    const profile = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
+    expect(profile.body.phone).toBe("+251977777777");
+  });
+
   it("counts finished 433Bingo rounds (not legacy rooms) toward the withdrawal requirement", async () => {
     const telegramId = 810007;
     await registerFromBot(instance, telegramId, "BingoPlayer");
