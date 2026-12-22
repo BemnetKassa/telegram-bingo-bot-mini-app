@@ -1,10 +1,12 @@
 import { useGame } from "../store/gameStore";
+import type { RoundState, RoundWinner } from "../services/gameService";
 import { useNow } from "../lib/hooks";
 import { ballLabel, colorForBall, findWinningPatterns, patternCellKeys } from "../utils/bingo";
 import { formatNumber } from "../utils/format";
 import { InfoCard } from "../components/InfoCard";
 import { MasterBoard } from "../components/MasterBoard";
 import { CartelaGrid } from "../components/CartelaGrid";
+import { CartelaImage } from "../components/CartelaImage";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import {
   IconClose,
@@ -19,27 +21,49 @@ import {
 const AM_WATCHING_MESSAGE =
   "የዚህ ዙር ጨዋታ ተጀምሯል። አዲስ ዙር እስከጀመር ይዘጋጁ።";
 
+/** Every winner of the round, falling back to the legacy single-winner field. */
+function roundWinners(round: RoundState): RoundWinner[] {
+  if (Array.isArray(round.winners) && round.winners.length > 0) return round.winners;
+  return round.winner ? [round.winner] : [];
+}
+
+function describeWinners(winners: readonly RoundWinner[]): string {
+  if (winners.length === 1) {
+    const winner = winners[0];
+    return `${winner.name} won on cartela #${winner.cartela ?? "—"} • ${winner.pattern}`;
+  }
+  return `${winners.length} winners: ${winners
+    .map((winner) => `${winner.name} (#${winner.cartela ?? "—"} · ${winner.pattern})`)
+    .join(", ")}`;
+}
+
 function WinnerModal() {
   const { state, store } = useGame();
   const { round, winnerDismissed } = state;
   const now = useNow(200);
-  const winner = round.winner;
-  if (round.phase !== "finished" || !winner || winnerDismissed) return null;
+  const winners = roundWinners(round);
+  if (round.phase !== "finished" || winners.length === 0 || winnerDismissed) return null;
 
   const nextAt =
     round.nextRoundAt ?? (round.finishedAt !== null ? round.finishedAt + 8_000 : null);
   const secondsLeft = nextAt !== null ? Math.max(0, Math.ceil((nextAt - now) / 1000)) : null;
-  const isYou = winner.kind === "you";
+  const multiple = winners.length > 1;
+  const youWon = winners.some((winner) => winner.kind === "you");
+  const totalPrize = winners.reduce((sum, winner) => sum + winner.prize, 0);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="winner-title"
       aria-describedby="winner-desc"
     >
-      <div className="animate-pop relative w-full max-w-sm overflow-hidden rounded-3xl border border-amber-300/40 bg-gradient-to-b from-[#241a4d] via-[#1a1238] to-[#0f172a] p-5 text-center shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
+      <div
+        className={`animate-pop relative flex max-h-[calc(100dvh-1.5rem)] w-full flex-col overflow-hidden rounded-3xl border border-amber-300/40 bg-gradient-to-b from-[#241a4d] via-[#1a1238] to-[#0f172a] text-center shadow-[0_24px_80px_rgba(0,0,0,0.65)] ${
+          multiple ? "max-w-md" : "max-w-sm"
+        }`}
+      >
         <div className="pointer-events-none absolute inset-x-8 top-0 h-32 rounded-full bg-amber-300/20 blur-3xl" />
 
         <button
@@ -51,38 +75,90 @@ function WinnerModal() {
           <IconClose width={15} height={15} />
         </button>
 
-        <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 via-yellow-400 to-orange-500 text-[#2a1600] shadow-[0_0_34px_rgba(251,191,36,0.65)] ring-4 ring-amber-200/30">
-          <IconTrophy width={30} height={30} />
-        </div>
-
-        <p
-          id="winner-title"
-          className="gold-text relative mt-3 text-4xl font-black tracking-tight drop-shadow-[0_4px_18px_rgba(251,191,36,0.45)]"
-        >
-          BINGO!
-        </p>
-        <p id="winner-desc" className="relative mt-1 text-xs font-bold uppercase tracking-[0.22em] text-white/55">
-          {isYou ? "You won this round" : "Round winner"}
-        </p>
-
-        <div className="relative mt-4 rounded-2xl border border-amber-300/25 bg-white/[0.06] px-4 py-3.5">
-          <p className="text-[10px] font-bold uppercase tracking-widest text-amber-200/70">Winner</p>
-          <p className="mt-0.5 break-words text-2xl font-black leading-tight text-white">{winner.name}</p>
-          <div className="mt-2.5 flex items-center justify-center gap-2">
-            <span className="rounded-full bg-emerald-400/15 px-3 py-1 text-sm font-black text-emerald-300 ring-1 ring-emerald-300/30">
-              Cartela #{winner.cartela ?? "—"}
-            </span>
-            <span className="rounded-full bg-amber-300/10 px-3 py-1 text-[11px] font-bold text-amber-200 ring-1 ring-amber-300/25">
-              {winner.pattern}
-            </span>
+        <div className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-5 sm:px-5">
+          <div className="relative mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 via-yellow-400 to-orange-500 text-[#2a1600] shadow-[0_0_34px_rgba(251,191,36,0.65)] ring-4 ring-amber-200/30 sm:h-16 sm:w-16">
+            <IconTrophy width={28} height={28} />
           </div>
+
+          <p
+            id="winner-title"
+            className="gold-text relative mt-2.5 text-3xl font-black tracking-tight drop-shadow-[0_4px_18px_rgba(251,191,36,0.45)] sm:text-4xl"
+          >
+            BINGO!
+          </p>
+          <p
+            id="winner-desc"
+            className="relative mt-1 text-[11px] font-bold uppercase tracking-[0.2em] text-white/55 sm:text-xs"
+          >
+            {multiple
+              ? youWon
+                ? `You're one of ${winners.length} winners`
+                : `${winners.length} winners this round`
+              : youWon
+                ? "You won this round"
+                : "Round winner"}
+          </p>
+
+          <div className="relative mt-3.5 space-y-3">
+            {winners.map((winner, index) => {
+              const isYou = winner.kind === "you";
+              return (
+                <article
+                  key={`${winner.cartela ?? "none"}-${winner.name}-${index}`}
+                  className="rounded-2xl border border-amber-300/25 bg-white/[0.06] px-3 py-3 text-center sm:px-4"
+                >
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-amber-200/70">
+                      {multiple ? `Winner ${index + 1}` : "Winner"}
+                    </p>
+                    {isYou && (
+                      <span className="rounded-full bg-emerald-400/20 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-emerald-200 ring-1 ring-emerald-300/40">
+                        You
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="mt-0.5 break-words text-xl font-black leading-tight text-white sm:text-2xl">
+                    {winner.name}
+                  </p>
+
+                  <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+                    <span className="rounded-full bg-emerald-400/15 px-3 py-1 text-xs font-black text-emerald-300 ring-1 ring-emerald-300/30 sm:text-sm">
+                      Cartela #{winner.cartela ?? "—"}
+                    </span>
+                    <span className="rounded-full bg-amber-300/10 px-3 py-1 text-[11px] font-bold text-amber-200 ring-1 ring-amber-300/25">
+                      {winner.pattern}
+                    </span>
+                  </div>
+
+                  <p className="relative mt-2 text-sm font-extrabold text-emerald-300">
+                    {isYou
+                      ? `You won ${formatNumber(winner.prize)} ETB`
+                      : `Prize: ${formatNumber(winner.prize)} ETB`}
+                  </p>
+
+                  {winner.cartela !== null && (
+                    <div className="mx-auto mt-2.5 w-full max-w-[240px] sm:max-w-[260px]">
+                      <CartelaImage
+                        cartela={winner.cartela}
+                        pattern={winner.pattern}
+                        className="shadow-[0_10px_30px_rgba(0,0,0,0.45)] ring-1 ring-amber-200/20"
+                      />
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+
+          {multiple && (
+            <p className="relative mt-3 text-[11px] font-bold uppercase tracking-wider text-amber-200/75">
+              Total prize pool: {formatNumber(totalPrize)} ETB
+            </p>
+          )}
         </div>
 
-        <p className="relative mt-3 text-sm font-extrabold text-emerald-300">
-          {isYou ? `You won ${formatNumber(winner.prize)} ETB` : `Prize: ${formatNumber(winner.prize)} ETB`}
-        </p>
-
-        <div className="relative mt-4 rounded-xl bg-white/[0.05] px-3 py-2.5 ring-1 ring-white/[0.08]">
+        <div className="relative shrink-0 border-t border-white/10 bg-black/20 px-4 py-3 sm:px-5">
           <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-200/85">
             {secondsLeft !== null ? `Next round starts in ${secondsLeft}s` : "Next round is starting soon"}
           </p>
@@ -131,6 +207,8 @@ export function LiveGameScreen() {
   const winningCartelas = store.getWinningCartelas();
   const hasWin = winningCartelas.length > 0;
   const activePattern = livePatterns[0]?.label ?? (winningCartelas.length > 0 ? `Cartela #${winningCartelas[0]}` : "");
+  const winners = roundWinners(round);
+  const youWinner = winners.find((winner) => winner.kind === "you") ?? null;
 
   return (
     <div className="animate-rise flex min-h-dvh flex-col px-3 pt-3">
@@ -305,15 +383,17 @@ export function LiveGameScreen() {
               {finished ? (
                 <div
                   className={`mt-2 rounded-xl border px-2 py-2 text-center text-[10px] font-extrabold leading-snug ${
-                    round.winner?.kind === "you"
+                    youWinner
                       ? "border-emerald-300/40 bg-emerald-400/15 text-emerald-200"
                       : "border-white/10 bg-white/[0.05] text-white/70"
                   }`}
                 >
-                  {round.winner?.kind === "you"
-                    ? `Bingo! You won ${formatNumber(round.winner.prize)} ETB on cartela #${round.winner.cartela ?? activeCartela ?? ""} with ${round.winner.pattern}. Next round is starting...`
-                    : round.winner
-                      ? `${round.winner.name} won on cartela #${round.winner.cartela ?? "—"} (${round.winner.pattern}). Next round is starting...`
+                  {youWinner
+                    ? `Bingo! You won ${formatNumber(youWinner.prize)} ETB on cartela #${youWinner.cartela ?? activeCartela ?? ""} with ${youWinner.pattern}.${
+                        winners.length > 1 ? ` Shared with ${winners.length - 1} other winner${winners.length > 2 ? "s" : ""}.` : ""
+                      } Next round is starting...`
+                    : winners.length > 0
+                      ? `${describeWinners(winners)}. Next round is starting...`
                       : "Round ended. Next round is starting..."}
                 </div>
               ) : (
@@ -335,9 +415,7 @@ export function LiveGameScreen() {
             <div className="flex flex-1 flex-col items-center justify-center rounded-2xl glass px-2.5 py-4 text-center">
               {finished && (
                 <div className="mb-2 rounded-xl border border-amber-300/25 bg-amber-300/10 px-2 py-1.5 text-[10px] font-bold text-amber-200">
-                  {round.winner
-                    ? `${round.winner.name} won on cartela #${round.winner.cartela ?? "—"} • ${round.winner.pattern}`
-                    : "Round finished"}
+                  {winners.length > 0 ? describeWinners(winners) : "Round finished"}
                 </div>
               )}
               <span className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-300/10 text-amber-300 ring-1 ring-amber-300/25">

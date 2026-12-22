@@ -42,6 +42,8 @@ export interface BingoRoundState {
   nextRoundAt: number | null;
   derash: number;
   winner: BingoWinnerView | null;
+  /** Every winner when several players completed a line in the same claim window. */
+  winners?: BingoWinnerView[];
 }
 
 export interface BingoActionResult {

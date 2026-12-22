@@ -68,6 +68,8 @@ export interface BingoEngineOptions {
   callMaxMs?: number;
   finishedMs?: number;
   botClaimMs?: number;
+  /** How long other players may still claim a completed line after the first Bingo. */
+  claimWindowMs?: number;
   botMin?: number;
   botMax?: number;
   rng?: () => number;
@@ -98,11 +100,6 @@ interface WinnerRt {
   prize: number;
 }
 
-type WinnerSpec =
-  | { kind: "user"; userId: string; cartela: number; pattern: string }
-  | { kind: "bot"; bot: BotRt; pattern: string }
-  | null;
-
 interface TableRt {
   stake: BingoStake;
   roundId: string;
@@ -120,12 +117,19 @@ interface TableRt {
   players: PlayerRt[];
   leftUserIds: Set<string>;
   derash: number;
-  winner: WinnerRt | null;
+  /** Every winner of the finished round (shared Derash split between them). */
+  winners: WinnerRt[];
+  /** True while calls are frozen and additional valid claims are collected. */
+  claiming: boolean;
+  pendingWinners: WinnerRt[];
+  claimPromise: Promise<WinnerRt[]> | null;
+  resolveClaim: ((winners: WinnerRt[]) => void) | null;
   locking: boolean;
   finishing: boolean;
   phaseTimer: NodeJS.Timeout | null;
   callTimer: NodeJS.Timeout | null;
   botTimer: NodeJS.Timeout | null;
+  claimTimer: NodeJS.Timeout | null;
 }
 
 export class BingoEngine {
@@ -140,6 +144,7 @@ export class BingoEngine {
   private readonly callMaxMs: number;
   private readonly finishedMs: number;
   private readonly botClaimMs: number;
+  private readonly claimWindowMs: number;
   private readonly botMin: number;
   private readonly botMax: number;
   private readonly rng: () => number;
@@ -161,6 +166,10 @@ export class BingoEngine {
       options.botClaimMs ??
       config.bingoBotClaimMs ??
       Math.min(1500, Math.max(25, Math.round((this.callMinMs + this.callMaxMs) / 3)));
+    this.claimWindowMs = Math.max(
+      0,
+      options.claimWindowMs ?? Math.min(1_200, Math.max(250, this.botClaimMs)),
+    );
     this.botMin = Math.max(0, options.botMin ?? config.bingoBotMin);
     this.botMax = Math.max(this.botMin, options.botMax ?? config.bingoBotMax);
     this.rng = options.rng ?? Math.random;
@@ -204,12 +213,17 @@ export class BingoEngine {
         players: [],
         leftUserIds: new Set(),
         derash: 0,
-        winner: null,
+        winners: [],
+        claiming: false,
+        pendingWinners: [],
+        claimPromise: null,
+        resolveClaim: null,
         locking: false,
         finishing: false,
         phaseTimer: null,
         callTimer: null,
         botTimer: null,
+        claimTimer: null,
       };
       this.tables.set(stake, table);
     }
@@ -224,6 +238,9 @@ export class BingoEngine {
     for (const table of this.tables.values()) {
       this.clearTimers(table);
       table.finishing = true;
+      table.claiming = false;
+      table.pendingWinners = [];
+      this.resolveClaimWaiters(table, []);
     }
   }
 
@@ -274,9 +291,18 @@ export class BingoEngine {
     if (table.phaseTimer) clearTimeout(table.phaseTimer);
     if (table.callTimer) clearTimeout(table.callTimer);
     if (table.botTimer) clearTimeout(table.botTimer);
+    if (table.claimTimer) clearTimeout(table.claimTimer);
     table.phaseTimer = null;
     table.callTimer = null;
     table.botTimer = null;
+    table.claimTimer = null;
+  }
+
+  private resolveClaimWaiters(table: TableRt, winners: WinnerRt[]): void {
+    const resolve = table.resolveClaim;
+    table.resolveClaim = null;
+    table.claimPromise = null;
+    resolve?.(winners);
   }
 
   private makeCode(): string {
@@ -339,7 +365,10 @@ export class BingoEngine {
     table.players = [];
     table.leftUserIds.clear();
     table.derash = 0;
-    table.winner = null;
+    table.winners = [];
+    table.claiming = false;
+    table.pendingWinners = [];
+    this.resolveClaimWaiters(table, []);
     table.locking = false;
     table.finishing = false;
     table.bots = this.pickBots();
@@ -437,7 +466,9 @@ export class BingoEngine {
     table.phase = "live";
     table.called = [];
     table.calledSet = new Set();
-    table.winner = null;
+    table.winners = [];
+    table.claiming = false;
+    table.pendingWinners = [];
     table.finishing = false;
 
     if (table.botTimer) {
@@ -483,7 +514,7 @@ export class BingoEngine {
   }
 
   private scheduleCall(table: TableRt): void {
-    if (!this.running || table.phase !== "live" || table.finishing) return;
+    if (!this.running || table.phase !== "live" || table.finishing || table.claiming) return;
     if (table.callTimer) clearTimeout(table.callTimer);
     table.callTimer = setTimeout(() => {
       table.callTimer = null;
@@ -492,12 +523,12 @@ export class BingoEngine {
   }
 
   private callNext(table: TableRt): void {
-    if (!this.running || table.phase !== "live" || table.finishing || table.locking) return;
+    if (!this.running || table.phase !== "live" || table.finishing || table.locking || table.claiming) return;
     if (table.called.length >= BALL_MAX) {
       // If a bot already completed a line, let its claim timer finish the
       // round. Otherwise nobody claimed the exhausted board -> refund.
       if (!table.botTimer) {
-        void this.finishRound(table, null).catch((err) => console.error("[bingo] finish (board exhausted) failed", err));
+        void this.finishRound(table).catch((err) => console.error("[bingo] finish (board exhausted) failed", err));
       }
       return;
     }
@@ -520,13 +551,10 @@ export class BingoEngine {
         }))
         .find((entry) => entry.patterns.length > 0);
       if (claimed) {
-        const pattern = claimed.patterns[0].label;
         table.botTimer = setTimeout(() => {
           table.botTimer = null;
-          if (table.phase !== "live" || table.finishing) return;
-          void this.finishRound(table, { kind: "bot", bot: claimed.bot, pattern }).catch((err) =>
-            console.error("[bingo] bot finish failed", err),
-          );
+          if (table.phase !== "live" || table.finishing || table.claiming) return;
+          this.beginClaimWindow(table, null);
         }, this.botClaimMs);
       }
     }
@@ -537,38 +565,99 @@ export class BingoEngine {
 
   // ------------------------------------------------------------------- finishing
 
-  private async finishRound(table: TableRt, spec: WinnerSpec): Promise<{ winner: WinnerRt | null }> {
-    if (table.finishing || table.phase !== "live") return { winner: null };
+  /**
+   * Freeze the draw and open a short claim window. The triggering player (if
+   * any) is listed first, followed by every bot whose cartela already has a
+   * completed line. Further players with a valid line may claim until the
+   * window closes, after which the Derash is split between all winners.
+   */
+  private beginClaimWindow(table: TableRt, trigger: WinnerRt | null): void {
+    if (!this.running || table.phase !== "live" || table.finishing || table.claiming) return;
+
+    const pending: WinnerRt[] = [];
+    if (trigger) pending.push(trigger);
+
+    for (const bot of table.bots) {
+      const patterns = findWinningPatterns(marksFromCalled(this.cardFor(bot.cartela), table.calledSet));
+      if (patterns.length === 0) continue;
+      if (pending.some((entry) => entry.userId === null && entry.cartela === bot.cartela)) continue;
+      pending.push({
+        userId: null,
+        name: bot.name,
+        cartela: bot.cartela,
+        pattern: patterns[0].label,
+        prize: 0,
+      });
+    }
+
+    if (pending.length === 0) return;
+    table.claiming = true;
+    table.pendingWinners = pending;
+    if (table.callTimer) {
+      clearTimeout(table.callTimer);
+      table.callTimer = null;
+    }
+    if (table.botTimer) {
+      clearTimeout(table.botTimer);
+      table.botTimer = null;
+    }
+    table.claimPromise = new Promise<WinnerRt[]>((resolve) => {
+      table.resolveClaim = resolve;
+    });
+    table.claimTimer = setTimeout(() => {
+      table.claimTimer = null;
+      void this.finalizeClaimWindow(table);
+    }, this.claimWindowMs);
+  }
+
+  private async finalizeClaimWindow(table: TableRt): Promise<void> {
+    if (table.finishing || table.phase !== "live" || !table.claiming) return;
+    table.claiming = false;
+    if (table.claimTimer) {
+      clearTimeout(table.claimTimer);
+      table.claimTimer = null;
+    }
+    const pending = table.pendingWinners;
+    table.pendingWinners = [];
+    await this.settleRound(table, this.distributePrizes(table.derash, pending));
+  }
+
+  /** Split the Derash between winners; any indivisible remainder goes to the earliest claim. */
+  private distributePrizes(derash: number, entries: WinnerRt[]): WinnerRt[] {
+    const unique: WinnerRt[] = [];
+    const seen = new Set<string>();
+    for (const entry of entries) {
+      const key = `${entry.userId ?? "bot"}:${entry.cartela ?? "?"}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(entry);
+    }
+    if (unique.length === 0) return [];
+    const base = Math.floor(derash / unique.length);
+    const remainder = derash - base * unique.length;
+    return unique.map((entry, index) => ({
+      ...entry,
+      prize: base + (index < remainder ? 1 : 0),
+    }));
+  }
+
+  /** Board exhausted with no pending line: settle with no winners (refund). */
+  private async finishRound(table: TableRt): Promise<{ winners: WinnerRt[] }> {
+    return this.settleRound(table, []);
+  }
+
+  private async settleRound(table: TableRt, winners: WinnerRt[]): Promise<{ winners: WinnerRt[] }> {
+    if (table.finishing || table.phase !== "live") return { winners: [] };
     table.finishing = true;
+    table.claiming = false;
+    table.pendingWinners = [];
     this.clearTimers(table);
 
     const finishedAt = this.now();
-    let winner: WinnerRt | null = null;
-
-    if (spec?.kind === "user") {
-      const player = table.players.find((p) => p.userId === spec.userId);
-      if (player && player.cartelas.includes(spec.cartela)) {
-        winner = {
-          userId: player.userId,
-          name: player.name,
-          cartela: spec.cartela,
-          pattern: spec.pattern,
-          prize: table.derash,
-        };
-      }
-    } else if (spec?.kind === "bot") {
-      winner = {
-        userId: null,
-        name: spec.bot.name,
-        cartela: spec.bot.cartela,
-        pattern: spec.pattern,
-        prize: table.derash,
-      };
-    }
-
     table.phase = "finished";
     table.finishedAt = finishedAt;
-    table.winner = winner;
+    table.winners = winners;
+    const primary = winners[0] ?? null;
     const called = [...table.called];
     let walletUpdates: { userId: string; balance: number }[] = [];
     let settled = false;
@@ -589,11 +678,11 @@ export class BingoEngine {
               now,
               called,
               table.derash,
-              winner?.userId ?? null,
-              winner?.name ?? null,
-              winner?.cartela ?? null,
-              winner?.pattern ?? null,
-              winner?.prize ?? 0,
+              primary?.userId ?? null,
+              primary?.name ?? null,
+              primary?.cartela ?? null,
+              primary?.pattern ?? null,
+              primary?.prize ?? 0,
               table.roundId,
             ],
           );
@@ -604,26 +693,30 @@ export class BingoEngine {
             [now, table.roundId],
           );
 
-          if (winner) {
-            if (winner.userId && winner.cartela !== null) {
-              // Only the winning cartela is marked won; a second cartela the
+          if (winners.length > 0) {
+            for (const winner of winners) {
+              if (!winner.userId || winner.cartela === null) {
+                // A bot winner takes its share of the Derash: human entries
+                // were already marked lost above and their buy-ins are kept.
+                continue;
+              }
+              // Only the winning cartela is marked won; any other cartela the
               // same player held stays lost.
               await tx.query(
                 "UPDATE bingo_entries SET status = 'won', prize = $1, pattern = $2, finished_at = $3 WHERE round_id = $4 AND user_id = $5 AND cartela = $6",
                 [winner.prize, winner.pattern, now, table.roundId, winner.userId, winner.cartela],
               );
+              if (winner.prize <= 0) continue;
               const move = await moveCoins(tx, {
                 userId: winner.userId,
                 type: "line_win",
                 amount: winner.prize,
-                idempotencyKey: `bingo:${table.roundId}:win`,
+                idempotencyKey: `bingo:${table.roundId}:win:${winner.userId}:${winner.cartela}`,
                 gameId: table.roundId,
                 metadata: { code: table.code, cartela: winner.cartela, pattern: winner.pattern },
               });
               pending.push({ userId: winner.userId, balance: move.balance });
             }
-            // A bot winner (userId: null) takes the derash: human entries were
-            // already marked lost above and their buy-ins are not refunded.
           } else {
             // Nobody claimed: refund the players who were still in the round.
             for (const player of table.players) {
@@ -648,8 +741,9 @@ export class BingoEngine {
       }
     }
     if (!settled) console.error("[bingo] settlement failed permanently", table.roundId);
+    this.resolveClaimWaiters(table, winners);
 
-    if (!this.running) return { winner };
+    if (!this.running) return { winners };
 
     for (const update of walletUpdates) this.hooks.walletUpdated(update.userId, update.balance);
     this.hooks.tableChanged(table.stake);
@@ -659,7 +753,7 @@ export class BingoEngine {
       void this.startRegistration(table).catch((err) => console.error("[bingo] next registration failed", err));
     }, this.finishedMs);
 
-    return { winner };
+    return { winners };
   }
 
   // --------------------------------------------------------------- player actions
@@ -753,16 +847,34 @@ export class BingoEngine {
       return { ok: false, code: "NO_BINGO", reason: "Not a Bingo yet — complete a row, column or diagonal!" };
     }
     const matched = (pattern ? winningPatterns.find((p) => p.label === pattern) : undefined) ?? winningPatterns[0];
-    const result = await this.finishRound(table, {
-      kind: "user",
+    const claimEntry: WinnerRt = {
       userId,
+      name: player.name,
       cartela: winningCartela,
       pattern: matched.label,
-    });
-    if (!result.winner) {
+      prize: 0,
+    };
+
+    if (!table.claiming) {
+      this.beginClaimWindow(table, claimEntry);
+    } else if (
+      !table.pendingWinners.some((entry) => entry.userId === userId && entry.cartela === winningCartela)
+    ) {
+      // Another player's claim opened the window: this simultaneous line joins
+      // the winner list and shares the Derash.
+      table.pendingWinners.push(claimEntry);
+    }
+
+    const outcome = table.claimPromise;
+    if (!outcome) {
       return { ok: false, code: "CLAIM_FAILED", reason: "Could not claim Bingo. Please try again." };
     }
-    return { ok: true, prize: result.winner.prize, pattern: result.winner.pattern };
+    const winners = await outcome;
+    const mine = winners.find((entry) => entry.userId === userId && entry.cartela === winningCartela);
+    if (!mine) {
+      return { ok: false, code: "CLAIM_FAILED", reason: "Could not claim Bingo. Please try again." };
+    }
+    return { ok: true, prize: mine.prize, pattern: mine.pattern };
   }
 
   async leaveRound(userId: string, stake: BingoStake): Promise<void> {
@@ -808,6 +920,7 @@ export class BingoEngine {
         nextRoundAt: null,
         derash: 0,
         winner: null,
+        winners: [],
       };
     }
 
@@ -848,15 +961,14 @@ export class BingoEngine {
       playerCartelas = [...(table.players.find((p) => p.userId === userId)?.cartelas ?? [])];
     }
 
-    const winner: BingoWinnerView | null = table.winner
-      ? {
-          kind: table.winner.userId !== null && table.winner.userId === userId ? "you" : "other",
-          name: table.winner.name,
-          cartela: table.winner.cartela,
-          pattern: table.winner.pattern,
-          prize: table.winner.prize,
-        }
-      : null;
+    const winners: BingoWinnerView[] = table.winners.map((entry) => ({
+      kind: entry.userId !== null && entry.userId === userId ? "you" : "other",
+      name: entry.name,
+      cartela: entry.cartela,
+      pattern: entry.pattern,
+      prize: entry.prize,
+    }));
+    const winner: BingoWinnerView | null = winners[0] ?? null;
 
     const nextRoundAt =
       table.phase === "finished" && table.finishedAt !== null ? table.finishedAt + this.finishedMs : null;
@@ -876,6 +988,7 @@ export class BingoEngine {
       nextRoundAt,
       derash: table.derash,
       winner,
+      winners,
     };
   }
 }

@@ -48,7 +48,8 @@ describe("BingoEngine rules", () => {
       callMinMs: 5,
       callMaxMs: 5,
       finishedMs: 2_000,
-      botClaimMs: 500,
+      botClaimMs: 2_000,
+      claimWindowMs: 100,
       botMin: 1,
       botMax: 1,
     });
@@ -220,5 +221,113 @@ describe("BingoEngine rules", () => {
     // 20 ETB starting (10 bonus + 10 top-up) - 20 ETB buy-in + 20 ETB prize.
     const balance = await db.query<{ balance: number }>("SELECT balance FROM wallets WHERE user_id = $1", [login.user.id]);
     expect(Number(balance.rows[0].balance)).toBe(20);
+  }, 15_000);
+
+  it("uses full names and splits the Derash when two players claim in the same window", async () => {
+    const config = testConfig();
+    const first = await loginOrRegister(db, config, {
+      telegramId: 900000601,
+      firstName: "Abebe",
+      lastName: "Kebede",
+    });
+    const second = await loginOrRegister(db, config, {
+      telegramId: 900000602,
+      firstName: "Sara",
+      lastName: "Tesfaye",
+    });
+
+    const local = new BingoEngine(db, config, {
+      registrationMs: 100,
+      callMinMs: 20,
+      callMaxMs: 20,
+      finishedMs: 1_000,
+      claimWindowMs: 300,
+      botMin: 0,
+      botMax: 0,
+    });
+    engine = local;
+    await local.start();
+
+    const initial = local.getRoundState(10, first.user.id);
+    const free: number[] = [];
+    for (let n = 1; n <= CARTELA_COUNT && free.length < 2; n += 1) {
+      if (!initial.takenCartelas[n]) free.push(n);
+    }
+    expect(free).toHaveLength(2);
+    expect((await local.selectCartela(first.user.id, "Abebe Kebede", 10, free[0])).ok).toBe(true);
+    expect((await local.selectCartela(second.user.id, "Sara Tesfaye", 10, free[1])).ok).toBe(true);
+
+    await wait(140);
+    const live = local.getRoundState(10, first.user.id);
+    expect(live.phase).toBe("live");
+    expect(live.derash).toBe(20);
+
+    const firstCard = generateCartela(free[0]);
+    const secondCard = generateCartela(free[1]);
+    const started = Date.now();
+    while (Date.now() - started < 5_000) {
+      const snapshot = local.getRoundState(10, first.user.id);
+      if (snapshot.phase !== "live") break;
+      const firstPatterns = findWinningPatterns(marksFromCalled(firstCard, snapshot.called));
+      const secondPatterns = findWinningPatterns(marksFromCalled(secondCard, snapshot.called));
+      if (firstPatterns.length > 0 && secondPatterns.length > 0) {
+        const [firstClaim, secondClaim] = await Promise.all([
+          local.claimBingo(first.user.id, 10, firstPatterns[0].label, free[0]),
+          local.claimBingo(second.user.id, 10, secondPatterns[0].label, free[1]),
+        ]);
+        expect(firstClaim).toMatchObject({ ok: true, prize: 10, pattern: firstPatterns[0].label });
+        expect(secondClaim).toMatchObject({ ok: true, prize: 10, pattern: secondPatterns[0].label });
+
+        const firstView = local.getRoundState(10, first.user.id);
+        const secondView = local.getRoundState(10, second.user.id);
+        expect(firstView.phase).toBe("finished");
+        expect(firstView.winners).toHaveLength(2);
+        expect(firstView.winners?.[0]).toMatchObject({
+          kind: "you",
+          name: "Abebe Kebede",
+          cartela: free[0],
+          pattern: firstPatterns[0].label,
+          prize: 10,
+        });
+        expect(firstView.winners?.[1]).toMatchObject({
+          kind: "other",
+          name: "Sara Tesfaye",
+          cartela: free[1],
+          pattern: secondPatterns[0].label,
+          prize: 10,
+        });
+        expect(secondView.winners?.[0]).toMatchObject({
+          kind: "other",
+          name: "Abebe Kebede",
+          cartela: free[0],
+        });
+        expect(secondView.winners?.[1]).toMatchObject({
+          kind: "you",
+          name: "Sara Tesfaye",
+          cartela: free[1],
+        });
+        expect(firstView.winner).toMatchObject({ name: "Abebe Kebede", prize: 10 });
+
+        const entries = await db.query<{ user_id: string; cartela: number; status: string; prize: number }>(
+          `SELECT user_id, cartela, status, prize FROM bingo_entries
+           WHERE round_id = (SELECT id FROM bingo_rounds ORDER BY round_no DESC LIMIT 1)
+           ORDER BY cartela`,
+        );
+        expect(entries.rows).toHaveLength(2);
+        for (const entry of entries.rows) {
+          expect(entry).toMatchObject({ status: "won", prize: 10 });
+        }
+        const balances = await db.query<{ user_id: string; balance: number }>(
+          "SELECT user_id, balance FROM wallets WHERE user_id IN ($1, $2)",
+          [first.user.id, second.user.id],
+        );
+        const byUser = new Map(balances.rows.map((row) => [row.user_id, Number(row.balance)]));
+        expect(byUser.get(first.user.id)).toBe(10);
+        expect(byUser.get(second.user.id)).toBe(10);
+        return;
+      }
+      await wait(2);
+    }
+    throw new Error("Both players never completed a line before the round ended");
   }, 15_000);
 });

@@ -56,6 +56,7 @@ export function blankRoundState(stake: Stake, now: number): RoundState {
     playerCartelas: [],
     derash: 0,
     winner: null,
+    winners: [],
   };
 }
 
@@ -69,15 +70,19 @@ export function mapServerRound(src: BingoRoundState, clockSkewMs: number): Round
     const cartela = Number(key);
     if (Number.isFinite(cartela)) botCartelas[cartela] = name;
   }
-  const winner: RoundWinner | null = src.winner
-    ? {
-        kind: src.winner.kind === "you" ? "you" : "other",
-        name: src.winner.name,
-        cartela: src.winner.cartela,
-        pattern: src.winner.pattern,
-        prize: src.winner.prize,
-      }
-    : null;
+  const mapWinner = (srcWinner: NonNullable<BingoRoundState["winner"]>): RoundWinner => ({
+    kind: srcWinner.kind === "you" ? "you" : "other",
+    name: srcWinner.name,
+    cartela: srcWinner.cartela,
+    pattern: srcWinner.pattern,
+    prize: srcWinner.prize,
+  });
+  const winners = Array.isArray(src.winners)
+    ? src.winners.map(mapWinner)
+    : src.winner
+      ? [mapWinner(src.winner)]
+      : [];
+  const winner: RoundWinner | null = winners[0] ?? null;
   return {
     roundNo: src.roundNo,
     gameId: src.gameId,
@@ -93,6 +98,7 @@ export function mapServerRound(src: BingoRoundState, clockSkewMs: number): Round
     playerCartelas: [...src.playerCartelas],
     derash: src.derash,
     winner,
+    winners,
   };
 }
 

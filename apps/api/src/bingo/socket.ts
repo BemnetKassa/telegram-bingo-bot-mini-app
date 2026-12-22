@@ -12,6 +12,7 @@ import type { AppConfig } from "../config";
 import type { Db } from "../db/types";
 import { errorPayload } from "../errors";
 import { isBingoStake, type BingoEngine } from "../game/bingoEngine";
+import { getUserById } from "../services/users";
 import { getBalance } from "../services/wallet";
 
 type Ack<T> = (result: T) => void;
@@ -147,7 +148,13 @@ export function attachBingo(
         }
         const raw = payload?.cartela;
         const cartela = raw === null ? null : typeof raw === "number" ? raw : Number.NaN;
-        const result = await engine.selectCartela(user.id, user.firstName || "Player", stake, cartela);
+        // Always announce the player by their full name (first + last), not username.
+        const profile = await getUserById(db, user.id);
+        const fullName =
+          [profile?.first_name, profile?.last_name].map((part) => (part ?? "").trim()).filter(Boolean).join(" ") ||
+          user.firstName ||
+          "Player";
+        const result = await engine.selectCartela(user.id, fullName, stake, cartela);
         if (!result.ok) {
           // Re-send the authoritative snapshot so an optimistic client selection is reverted.
           // The failure reason travels in the ack; no duplicate notice is emitted.

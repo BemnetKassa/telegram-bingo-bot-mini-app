@@ -53,6 +53,8 @@ export interface RoundState {
   /** Prize pool: stake x cartelas in the live round. */
   derash: number;
   winner: RoundWinner | null;
+  /** All winners of the finished round (one entry per winning cartela). */
+  winners?: RoundWinner[];
 }
 
 export interface ClaimResult {
@@ -306,6 +308,7 @@ export class MockGameService implements GameService {
       playerCartelas: [],
       derash: 0,
       winner: null,
+      winners: [],
     };
   }
 
@@ -380,6 +383,7 @@ export class MockGameService implements GameService {
       playerCartelas: [],
       derash: 0,
       winner: null,
+      winners: [],
     };
     this.registrationTimer = setTimeout(() => {
       this.registrationTimer = null;
@@ -415,6 +419,7 @@ export class MockGameService implements GameService {
       players,
       derash: this.state.stake * players.length,
       winner: null,
+      winners: [],
     };
     this.emit();
     this.scheduleNextCall();
@@ -490,6 +495,7 @@ export class MockGameService implements GameService {
       finishedAt: now,
       nextRoundAt: now + this.finishedMs,
       winner,
+      winners: winner ? [winner] : [],
     };
     this.emit();
     this.finishTimer = setTimeout(() => {
