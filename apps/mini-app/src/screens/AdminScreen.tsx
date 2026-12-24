@@ -54,7 +54,7 @@ function auditSummary(row: AdminAuditRow): string {
   if (row.action === "balance_adjust") {
     const amount = Number(payload.amount);
     if (Number.isFinite(amount)) {
-      return `${label} ${amount > 0 ? "+" : ""}${formatNumber(amount)}${payload.reason ? ` • ${String(payload.reason)}` : ""}`;
+      return `${label} ${payload.walletKind === "play" ? "Play" : "Main"} Wallet ${amount > 0 ? "+" : ""}${formatNumber(amount)}${payload.reason ? ` • ${String(payload.reason)}` : ""}`;
     }
   }
   if (row.action === "payment_approve" || row.action === "payment_reject") {
