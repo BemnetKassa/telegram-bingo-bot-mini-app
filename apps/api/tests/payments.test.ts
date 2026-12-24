@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { ADMIN_TELEGRAM_ID, createTestApp, TEST_BOT_TOKEN } from "./helpers";
+import { ADMIN_TELEGRAM_ID, createTestApp, login, TEST_BOT_TOKEN } from "./helpers";
 import type { AppInstance } from "../src/app";
 
 const botHeader = { "x-bot-token": TEST_BOT_TOKEN };
@@ -18,6 +18,23 @@ async function registerPhone(instance: AppInstance, telegramId: number, phone: s
 
 async function createRequest(instance: AppInstance, body: Record<string, unknown>) {
   return request(instance.app).post("/api/bot/payment-request").set(botHeader).send(body);
+}
+
+/** Credits the withdrawable Main Wallet through the admin adjust endpoint (e.g. simulating winnings). */
+async function creditMain(instance: AppInstance, telegramId: number, amount: number) {
+  const admin = await login(instance, ADMIN_TELEGRAM_ID);
+  const res = await request(instance.app)
+    .post("/api/admin/adjust")
+    .set("Authorization", `Bearer ${admin.token}`)
+    .send({
+      targetTelegramId: telegramId,
+      amount,
+      reason: "Test Main Wallet credit",
+      idempotencyKey: `test-main-${telegramId}-${randomUUID()}`,
+      walletKind: "main",
+    });
+  expect(res.status).toBe(200);
+  return res.body as { balance: number; playBalance: number; mainBalance: number };
 }
 
 async function insertFinishedGames(instance: AppInstance, telegramId: number, count: number) {
@@ -122,7 +139,13 @@ describe("phone registration, deposits and withdrawals", () => {
       .set(botHeader)
       .send({ telegramId: ADMIN_TELEGRAM_ID, requestId: requestId.slice(0, 8) });
     expect(approve.status).toBe(200);
-    expect(approve.body).toMatchObject({ balance: 85, telegramId: 810004 });
+    // Deposits are credited to the Play Wallet, not the withdrawable Main Wallet.
+    expect(approve.body).toMatchObject({
+      balance: 85,
+      playBalance: 85,
+      mainBalance: 0,
+      telegramId: 810004,
+    });
     expect(approve.body.request.status).toBe("approved");
 
     const replay = await request(instance.app)
@@ -132,8 +155,13 @@ describe("phone registration, deposits and withdrawals", () => {
     expect(replay.status).toBe(409);
 
     const profile = await request(instance.app).get("/api/bot/profile?telegramId=810004").set(botHeader);
-    expect(profile.body.balance).toBe(85);
-    expect(profile.body.entries[0]).toMatchObject({ type: "deposit", amount: 75, balanceAfter: 85 });
+    expect(profile.body).toMatchObject({ balance: 85, playBalance: 85, mainBalance: 0 });
+    expect(profile.body.entries[0]).toMatchObject({
+      type: "deposit",
+      amount: 75,
+      balanceAfter: 85,
+      walletKind: "play",
+    });
 
     const audit = await instance.db.query<{ action: string }>("SELECT action FROM admin_audit_logs WHERE action = 'payment_approve'");
     expect(audit.rows).toHaveLength(1);
@@ -157,7 +185,7 @@ describe("phone registration, deposits and withdrawals", () => {
     expect(reject.body.request).toMatchObject({ status: "rejected", note: "No payment received" });
 
     const profile = await request(instance.app).get("/api/bot/profile?telegramId=810005").set(botHeader);
-    expect(profile.body.balance).toBe(10);
+    expect(profile.body).toMatchObject({ balance: 10, playBalance: 10, mainBalance: 0 });
   });
 
   it("rejects CBE Birr and manual deposit requests", async () => {
@@ -200,6 +228,15 @@ describe("phone registration, deposits and withdrawals", () => {
     const profile = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
     expect(profile.body.gamesPlayed).toBe(10);
 
+    // The player only has Play Wallet credit (10 ETB welcome bonus), so withdrawing is rejected
+    // until the Main Wallet holds funds (e.g. winnings).
+    const fromPlayOnly = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 10 });
+    expect(fromPlayOnly.status).toBe(400);
+    expect(fromPlayOnly.body.error.code).toBe("INSUFFICIENT_FUNDS");
+
+    // Fund the Main Wallet with 500 ETB (Play stays at 10).
+    await creditMain(instance, telegramId, 500);
+
     const tooMuch = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 501 });
     expect(tooMuch.status).toBe(400);
     expect(tooMuch.body.error.code).toBe("INSUFFICIENT_FUNDS");
@@ -213,11 +250,17 @@ describe("phone registration, deposits and withdrawals", () => {
       .set(botHeader)
       .send({ telegramId: ADMIN_TELEGRAM_ID, requestId: created.body.request.id });
     expect(approve.status).toBe(200);
-    expect(approve.body.balance).toBe(0);
+    // Only the Main Wallet is debited: 500 - 10 = 490, Play stays at 10.
+    expect(approve.body).toMatchObject({ balance: 500, playBalance: 10, mainBalance: 490 });
 
     const after = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
-    expect(after.body.balance).toBe(0);
-    expect(after.body.entries[0]).toMatchObject({ type: "withdrawal", amount: -10, balanceAfter: 0 });
+    expect(after.body).toMatchObject({ balance: 500, playBalance: 10, mainBalance: 490 });
+    expect(after.body.entries[0]).toMatchObject({
+      type: "withdrawal",
+      amount: -10,
+      balanceAfter: 490,
+      walletKind: "main",
+    });
   });
 
   it("sends withdrawals to any valid Telebirr number chosen by the player", async () => {
@@ -225,6 +268,7 @@ describe("phone registration, deposits and withdrawals", () => {
     await registerFromBot(instance, telegramId, "CustomDestination");
     await registerPhone(instance, telegramId, "0977777777");
     await insertFinishedGames(instance, telegramId, 10);
+    await creditMain(instance, telegramId, 10);
 
     const created = await createRequest(instance, {
       telegramId,
@@ -283,12 +327,51 @@ describe("phone registration, deposits and withdrawals", () => {
     expect(locked.status).toBe(400);
     expect(locked.body.error.code).toBe("WITHDRAW_LOCKED");
 
-    // 8 more completed rounds unlock it.
+    // 8 more completed rounds unlock it; fund the Main Wallet so the request can be created.
     for (let i = 0; i < 8; i += 1) {
       await insertRound({ roundNo: 9100 + i, code: `T-${9100 + i}`, status: "lost" });
     }
+    await creditMain(instance, telegramId, 50);
     const created = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 10 });
     expect(created.status).toBe(200);
     expect(created.body.request).toMatchObject({ kind: "withdrawal", status: "pending" });
+  });
+
+  it("keeps deposits and bonuses in the Play Wallet while only Main Wallet funds can be withdrawn", async () => {
+    const telegramId = 810010;
+    const registered = await registerFromBot(instance, telegramId, "PlayOnly");
+    expect(registered).toMatchObject({ balance: 10, playBalance: 10, mainBalance: 0 });
+    await registerPhone(instance, telegramId, "0966666666");
+    await insertFinishedGames(instance, telegramId, 10);
+
+    const deposit = await createRequest(instance, {
+      telegramId,
+      kind: "deposit",
+      method: "telebirr",
+      amount: 100,
+    });
+    expect(deposit.status).toBe(200);
+    const approved = await request(instance.app)
+      .post("/api/bot/admin/payments/approve")
+      .set(botHeader)
+      .send({ telegramId: ADMIN_TELEGRAM_ID, requestId: deposit.body.request.id });
+    expect(approved.status).toBe(200);
+    expect(approved.body).toMatchObject({ balance: 110, playBalance: 110, mainBalance: 0 });
+
+    // Even after the 10-game lock is satisfied, Play Wallet credit cannot be withdrawn.
+    const blocked = await createRequest(instance, { telegramId, kind: "withdrawal", method: "telebirr", amount: 50, phone: "0966666666" });
+    expect(blocked.status).toBe(400);
+    expect(blocked.body.error.code).toBe("INSUFFICIENT_FUNDS");
+
+    // Once winnings are credited to Main, only Main funds are withdrawable; Play stays intact.
+    await creditMain(instance, telegramId, 40);
+    const allowed = await createRequest(instance, { telegramId, kind: "withdrawal", method: "telebirr", amount: 40, phone: "0966666666" });
+    expect(allowed.status).toBe(200);
+    const payout = await request(instance.app)
+      .post("/api/bot/admin/payments/approve")
+      .set(botHeader)
+      .send({ telegramId: ADMIN_TELEGRAM_ID, requestId: allowed.body.request.id });
+    expect(payout.status).toBe(200);
+    expect(payout.body).toMatchObject({ balance: 110, playBalance: 110, mainBalance: 0 });
   });
 });

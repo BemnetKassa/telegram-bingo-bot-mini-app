@@ -85,7 +85,7 @@ describe("admin Mini App endpoints", () => {
     expect(again.status).toBe(409);
 
     const me = await request(instance.app).get("/api/me").set("Authorization", `Bearer ${playerToken}`);
-    expect(me.body.balance).toBe(90);
+    expect(me.body).toMatchObject({ balance: 90, playBalance: 90, mainBalance: 0 });
 
     const audit = await request(instance.app).get("/api/admin/audit").set("Authorization", `Bearer ${adminToken}`);
     expect(audit.status).toBe(200);
@@ -124,18 +124,46 @@ describe("admin Mini App endpoints", () => {
   });
 
   it("lets an admin adjust a player balance by Telegram ID", async () => {
+    // The 90 ETB balance from the welcome bonus + deposit is Play Wallet credit.
+    const emptyMain = await request(instance.app)
+      .post("/api/admin/adjust")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ targetTelegramId: playerTelegramId, amount: -10, reason: "Correction", idempotencyKey: "adjust-main-empty" });
+    expect(emptyMain.status).toBe(400);
+    expect(emptyMain.body.error.code).toBe("INSUFFICIENT_FUNDS");
+
+    // Adjustments default to the withdrawable Main Wallet and can explicitly target Play.
     const res = await request(instance.app)
       .post("/api/admin/adjust")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({ targetTelegramId: playerTelegramId, amount: -50, reason: "Correction", idempotencyKey: "adjust-1" });
+      .send({
+        targetTelegramId: playerTelegramId,
+        amount: -50,
+        reason: "Correction",
+        idempotencyKey: "adjust-1",
+        walletKind: "play",
+      });
     expect(res.status).toBe(200);
-    expect(res.body.balance).toBe(40);
+    expect(res.body).toMatchObject({ balance: 40, playBalance: 40, mainBalance: 0, walletKind: "play" });
 
     const duplicate = await request(instance.app)
       .post("/api/admin/adjust")
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({ targetTelegramId: playerTelegramId, amount: -50, reason: "Correction", idempotencyKey: "adjust-1" });
+      .send({
+        targetTelegramId: playerTelegramId,
+        amount: -50,
+        reason: "Correction",
+        idempotencyKey: "adjust-1",
+        walletKind: "play",
+      });
     expect(duplicate.status).toBe(200);
-    expect(duplicate.body).toMatchObject({ duplicate: true, balance: 40 });
+    expect(duplicate.body).toMatchObject({ duplicate: true, balance: 40, playBalance: 40, mainBalance: 0 });
+
+    const mainCredit = await request(instance.app)
+      .post("/api/admin/adjust")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ targetTelegramId: playerTelegramId, amount: 25, reason: "Main credit", idempotencyKey: "adjust-2" });
+    expect(mainCredit.status).toBe(200);
+    expect(mainCredit.body).toMatchObject({ balance: 65, playBalance: 40, mainBalance: 25, walletKind: "main" });
   });
 });
