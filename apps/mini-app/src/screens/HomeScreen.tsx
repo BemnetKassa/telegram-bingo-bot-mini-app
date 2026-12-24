@@ -1,19 +1,7 @@
-import type { ReactNode } from "react";
 import { useGame } from "../store/gameStore";
 import { MAX_CARTELAS_PER_PLAYER } from "../utils/bingo";
 import { formatNumber } from "../utils/format";
-import { IconHelp, IconPlay, IconSparkles, IconTrophy, IconUsers } from "../components/Icons";
-
-function Stat(props: { icon: ReactNode; value: string; label: string; accent: string }) {
-  const { icon, value, label, accent } = props;
-  return (
-    <div className="flex flex-col items-center gap-0.5 px-1">
-      <span className={`flex h-6 w-6 items-center justify-center ${accent}`}>{icon}</span>
-      <p className={`mt-0.5 text-base font-black leading-none tabular-nums ${accent}`}>{value}</p>
-      <p className="text-[9px] font-semibold uppercase tracking-wide text-white/45">{label}</p>
-    </div>
-  );
-}
+import { IconHelp, IconPlay } from "../components/Icons";
 
 export function HomeScreen() {
   const { state, store } = useGame();
@@ -84,30 +72,6 @@ export function HomeScreen() {
             Balance: <span className="font-black text-emerald-300">{formatNumber(state.balance)}</span> ETB
           </span>
           {roundLive && <span className="text-amber-300/80">Round in progress — Play to watch</span>}
-        </div>
-      </section>
-
-      {/* Stats */}
-      <section className="mt-5 rounded-3xl glass p-4" aria-label="JAH BINGO stats">
-        <div className="grid grid-cols-3 divide-x divide-white/10">
-          <Stat
-            icon={<IconUsers width={17} height={17} />}
-            value="45,000+"
-            label="Active Players"
-            accent="text-amber-300"
-          />
-          <Stat
-            icon={<IconSparkles width={17} height={17} />}
-            value="12,400+"
-            label="Games Today"
-            accent="text-cyan-300"
-          />
-          <Stat
-            icon={<IconTrophy width={17} height={17} />}
-            value="2.4M"
-            label="ETB Won"
-            accent="text-emerald-300"
-          />
         </div>
       </section>
 

@@ -102,8 +102,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     bingoCallMaxMs: e.BINGO_CALL_MAX_MS,
     bingoFinishedMs: e.BINGO_FINISHED_MS,
     bingoBotClaimMs: e.BINGO_BOT_CLAIM_MS,
-    bingoBotMin: e.BINGO_BOT_MIN ?? 12,
-    bingoBotMax: Math.max(e.BINGO_BOT_MIN ?? 12, e.BINGO_BOT_MAX ?? 24),
+    // Real players only by default: no bot/mock seats are filled at live tables.
+    bingoBotMin: e.BINGO_BOT_MIN ?? 0,
+    bingoBotMax: Math.max(e.BINGO_BOT_MIN ?? 0, e.BINGO_BOT_MAX ?? 0),
     allowDevLogin: e.DEV_LOGIN ? e.DEV_LOGIN === "true" : e.NODE_ENV !== "production",
   };
 }
