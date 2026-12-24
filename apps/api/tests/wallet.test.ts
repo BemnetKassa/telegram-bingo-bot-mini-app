@@ -19,17 +19,24 @@ describe("auth endpoints", () => {
   it("registers a user with a signup grant and a wallet", async () => {
     const body = await login(app, 1001, { firstName: "Abebe" });
     expect(body.balance).toBe(10);
+    expect(body.playBalance).toBe(10);
+    expect(body.mainBalance).toBe(0);
     expect(body.user.firstName).toBe("Abebe");
     expect(body.user.role).toBe("player");
     expect(body.token).toBeTruthy();
 
     const me = await request(app.app).get("/api/me").set("Authorization", `Bearer ${body.token}`).expect(200);
-    expect(me.body.balance).toBe(10);
+    expect(me.body).toMatchObject({ balance: 10, playBalance: 10, mainBalance: 0 });
     expect(me.body.user.telegramId).toBe(1001);
 
     const ledger = await request(app.app).get("/api/wallet/ledger").set("Authorization", `Bearer ${body.token}`).expect(200);
     expect(ledger.body.entries).toHaveLength(1);
-    expect(ledger.body.entries[0]).toMatchObject({ type: "signup_grant", amount: 10, balanceAfter: 10 });
+    expect(ledger.body.entries[0]).toMatchObject({
+      type: "signup_grant",
+      amount: 10,
+      balanceAfter: 10,
+      walletKind: "play",
+    });
   });
 
   it("logs in an existing user without granting the signup bonus twice", async () => {
@@ -128,17 +135,31 @@ describe("ledger primitives", () => {
     expect(Number(sum.rows[0].total)).toBe(60);
   });
 
-  it("never lets a balance go negative", async () => {
+  it("never lets the Play Wallet balance go negative", async () => {
     const user = await login(app, 1008);
-    await expect(moveCoins(app.db, { userId: user.user.id, type: "admin_debit", amount: -501, idempotencyKey: "test:overdraw" })).rejects.toMatchObject({ code: "INSUFFICIENT_FUNDS" });
-    const check = await app.db.query<{ balance: number }>("SELECT balance FROM wallets WHERE user_id = $1", [user.user.id]);
-    expect(check.rows[0].balance).toBe(10);
+    await expect(
+      moveCoins(app.db, {
+        userId: user.user.id,
+        type: "admin_debit",
+        amount: -501,
+        walletKind: "play",
+        idempotencyKey: "test:overdraw",
+      }),
+    ).rejects.toMatchObject({ code: "INSUFFICIENT_FUNDS" });
+    const check = await app.db.query<{ play_balance: number }>("SELECT play_balance FROM wallets WHERE user_id = $1", [user.user.id]);
+    expect(check.rows[0].play_balance).toBe(10);
   });
 
   it("handles parallel debits without overdrawing", async () => {
     const user = await login(app, 1009);
     const attempts = Array.from({ length: 15 }, (_, i) =>
-      moveCoins(app.db, { userId: user.user.id, type: "admin_debit", amount: -1, idempotencyKey: `test:parallel:${i}` }).then(
+      moveCoins(app.db, {
+        userId: user.user.id,
+        type: "admin_debit",
+        amount: -1,
+        walletKind: "play",
+        idempotencyKey: `test:parallel:${i}`,
+      }).then(
         (r) => ({ ok: true as const, balance: r.balance }),
         (e) => ({ ok: false as const, code: e instanceof AppError ? e.code : String(e) }),
       ),
@@ -146,13 +167,13 @@ describe("ledger primitives", () => {
     const results = await Promise.all(attempts);
     const succeeded = results.filter((r) => r.ok);
     const failed = results.filter((r) => !r.ok);
-    expect(succeeded).toHaveLength(10); // the 10 ETB grant can fund exactly 10 one-birr debits
+    expect(succeeded).toHaveLength(10); // the 10 ETB grant (Play Wallet) can fund exactly 10 one-birr debits
     expect(failed).toHaveLength(5);
     expect(failed.every((f) => !f.ok && f.code === "INSUFFICIENT_FUNDS")).toBe(true);
 
-    const wallet = await app.db.query<{ balance: number }>("SELECT balance FROM wallets WHERE user_id = $1", [user.user.id]);
+    const wallet = await app.db.query<{ play_balance: number }>("SELECT play_balance FROM wallets WHERE user_id = $1", [user.user.id]);
     const ledger = await app.db.query<{ total: string }>("SELECT COALESCE(SUM(amount), 0) AS total FROM ledger_entries WHERE wallet_id = $1", [user.user.id]);
-    expect(Number(wallet.rows[0].balance)).toBe(0);
+    expect(Number(wallet.rows[0].play_balance)).toBe(0);
     expect(Number(ledger.rows[0].total)).toBe(0);
   });
 

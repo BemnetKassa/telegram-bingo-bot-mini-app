@@ -161,8 +161,10 @@ describe("multiplayer game engine over Socket.IO", () => {
     await new Promise((r) => setTimeout(r, 100));
 
     const referrerMe = await request(app.app).get("/api/me").set("Authorization", `Bearer ${referrer.token}`).expect(200);
-    // 10 ETB signup grant + 100 ETB referral bonus (no other games for the referrer).
+    // 10 ETB signup grant + 100 ETB referral bonus, both in the Play Wallet (no other games for the referrer).
     expect(referrerMe.body.balance).toBe(110);
+    expect(referrerMe.body.playBalance).toBe(110);
+    expect(referrerMe.body.mainBalance).toBe(0);
     const ref = await app.db.query<{ status: string }>("SELECT status FROM referrals WHERE referee_id = $1", [referee.user.id]);
     expect(ref.rows[0].status).toBe("rewarded");
   }, 30000);

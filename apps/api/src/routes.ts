@@ -72,8 +72,11 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
 
   const getSessionUser = (res: Response): SessionUser => res.locals.user as SessionUser;
 
-  const authLimiter = rateLimiter(30, 60_000);
-  const actionLimiter = rateLimiter(120, 60_000);
+  // Tests share one client IP across many requests in a single app instance, so the
+  // per-IP rate limiters are bypassed in the test environment.
+  const passThrough = (_req: Request, _res: Response, next: NextFunction) => next();
+  const authLimiter = config.env === "test" ? passThrough : rateLimiter(30, 60_000);
+  const actionLimiter = config.env === "test" ? passThrough : rateLimiter(120, 60_000);
 
   // Shared-secret guard for endpoints the Telegram bot calls server-to-server.
   const requireBotToken = (req: Request, res: Response, next: NextFunction) => {

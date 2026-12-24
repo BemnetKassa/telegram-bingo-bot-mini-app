@@ -53,6 +53,8 @@ export interface LoginBody {
     phone: string | null;
   };
   balance: number;
+  playBalance: number;
+  mainBalance: number;
 }
 
 export async function login(

@@ -123,8 +123,13 @@ describe("BingoEngine rules", () => {
     expect(state.finishedAt).not.toBeNull();
     expect(state.nextRoundAt).toBe((state.finishedAt as number) + 2_000);
 
-    const balance = await db.query<{ balance: number }>("SELECT balance FROM wallets WHERE user_id = $1", [login.user.id]);
+    const balance = await db.query<{ balance: number; play_balance: number }>(
+      "SELECT balance, play_balance FROM wallets WHERE user_id = $1",
+      [login.user.id],
+    );
+    // The 10 ETB Play Wallet welcome bonus paid the 10 ETB buy-in; no refund and no payout.
     expect(Number(balance.rows[0].balance)).toBe(0);
+    expect(Number(balance.rows[0].play_balance)).toBe(0);
     const ledger = await db.query<{ type: string; amount: number; balance_after: number }>(
       "SELECT type, amount, balance_after FROM ledger_entries WHERE wallet_id = $1 ORDER BY created_at, id",
       [login.user.id],
@@ -229,8 +234,13 @@ describe("BingoEngine rules", () => {
       }
     }
 
-    // 20 ETB starting (10 bonus + 10 top-up) - 20 ETB buy-in + 20 ETB prize.
-    const balance = await db.query<{ balance: number }>("SELECT balance FROM wallets WHERE user_id = $1", [login.user.id]);
+    // 20 ETB starting (10 Play bonus + 10 Main top-up) - 20 ETB buy-in + 20 ETB prize.
+    // Entries drain Play first then Main; the prize is credited to the withdrawable Main Wallet.
+    const balance = await db.query<{ balance: number; play_balance: number }>(
+      "SELECT balance, play_balance FROM wallets WHERE user_id = $1",
+      [login.user.id],
+    );
+    expect(Number(balance.rows[0].play_balance)).toBe(0);
     expect(Number(balance.rows[0].balance)).toBe(20);
   }, 15_000);
 
@@ -328,13 +338,16 @@ describe("BingoEngine rules", () => {
         for (const entry of entries.rows) {
           expect(entry).toMatchObject({ status: "won", prize: 10 });
         }
-        const balances = await db.query<{ user_id: string; balance: number }>(
-          "SELECT user_id, balance FROM wallets WHERE user_id IN ($1, $2)",
+        const balances = await db.query<{ user_id: string; balance: number; play_balance: number }>(
+          "SELECT user_id, balance, play_balance FROM wallets WHERE user_id IN ($1, $2)",
           [first.user.id, second.user.id],
         );
-        const byUser = new Map(balances.rows.map((row) => [row.user_id, Number(row.balance)]));
-        expect(byUser.get(first.user.id)).toBe(10);
-        expect(byUser.get(second.user.id)).toBe(10);
+        const byUser = new Map(
+          balances.rows.map((row) => [row.user_id, { balance: Number(row.balance), play: Number(row.play_balance) }]),
+        );
+        // Both players' 10 ETB Play bonuses funded their entries; each 10 ETB share of the Derash lands in Main.
+        expect(byUser.get(first.user.id)).toEqual({ balance: 10, play: 0 });
+        expect(byUser.get(second.user.id)).toEqual({ balance: 10, play: 0 });
         return;
       }
       await wait(2);
