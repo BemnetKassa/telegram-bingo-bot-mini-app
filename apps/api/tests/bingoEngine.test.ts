@@ -42,6 +42,17 @@ describe("BingoEngine rules", () => {
     expect(state.nextRoundAt).toBeNull();
   });
 
+  it("fills no mock/bot seats at live tables by default", () => {
+    const config = testConfig();
+    expect(config.bingoBotMin).toBe(0);
+    expect(config.bingoBotMax).toBe(0);
+    engine = new BingoEngine(db, config);
+    const state = engine.getRoundState(10, "spectator");
+    expect(state.takenCartelas).toEqual({});
+    expect(state.players).toEqual([]);
+    expect(state.derash).toBe(0);
+  });
+
   it("lets a pending bot line claim win when the board is exhausted before the claim timer", async () => {
     const local = new BingoEngine(db, testConfig(), {
       registrationMs: 20,
