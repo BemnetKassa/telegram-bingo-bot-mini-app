@@ -79,7 +79,10 @@ export interface BingoStateEvent {
 }
 
 export interface BingoWalletEvent {
+  /** Total of both wallets (playBalance + mainBalance). */
   balance: number;
+  playBalance: number;
+  mainBalance: number;
 }
 
 export interface BingoNotice {

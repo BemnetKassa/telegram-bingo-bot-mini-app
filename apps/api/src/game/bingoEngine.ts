@@ -15,11 +15,12 @@ import {
   type BingoRoundState,
   type BingoStake,
   type BingoWinnerView,
+  type WalletBalances,
 } from "@bingo/shared";
 import type { AppConfig } from "../config";
 import type { Db } from "../db/types";
 import { AppError } from "../errors";
-import { moveCoins } from "../services/wallet";
+import { creditRefund, debitBuyIn, moveCoins } from "../services/wallet";
 
 /**
  * Server-authoritative JAH BINGO game engine.
@@ -38,8 +39,8 @@ import { moveCoins } from "../services/wallet";
 export interface BingoEngineHooks {
   /** Broadcast personalized snapshots for one stake table to its watchers. */
   tableChanged(stake: BingoStake): void;
-  /** A player's wallet balance changed (buy-in debit, win credit, refund). */
-  walletUpdated(userId: string, balance: number): void;
+  /** A player's wallet balances changed (buy-in debit, win credit, refund). */
+  walletUpdated(userId: string, wallet: WalletBalances): void;
   /** Private error for one player (e.g. insufficient funds when the round locks). */
   notifyUser(userId: string, code: string, message: string): void;
 }
@@ -258,9 +259,8 @@ export class BingoEngine {
         for (const entry of entries.rows) {
           if (entry.status !== "joined") continue;
           try {
-            await moveCoins(this.db, {
+            await creditRefund(this.db, {
               userId: entry.user_id,
-              type: "refund",
               amount: Number(entry.stake),
               idempotencyKey: `bingo:${round.id}:refund:${entry.user_id}:${entry.cartela}`,
               gameId: round.id,
@@ -412,27 +412,27 @@ export class BingoEngine {
       .map(([userId, value]) => ({ userId, ...value }))
       .filter((entry) => entry.cartelas.length > 0);
     const accepted: PlayerRt[] = [];
-    const wallets: { userId: string; balance: number }[] = [];
+    const wallets: { userId: string; wallet: WalletBalances }[] = [];
 
     for (const entry of reservations) {
       const totalStake = table.stake * entry.cartelas.length;
       try {
-        const move = await moveCoins(this.db, {
+        // Entry fees are taken from the Play Wallet first, then the Main Wallet.
+        const move = await debitBuyIn(this.db, {
           userId: entry.userId,
-          type: "buy_in",
-          amount: -totalStake,
+          amount: totalStake,
           idempotencyKey: `bingo:${table.roundId}:buyin:${entry.userId}`,
           gameId: table.roundId,
           metadata: { code: table.code, cartelas: entry.cartelas, stake: table.stake },
         });
         accepted.push({ userId: entry.userId, name: entry.name, cartelas: [...entry.cartelas] });
-        wallets.push({ userId: entry.userId, balance: move.balance });
+        wallets.push({ userId: entry.userId, wallet: move });
       } catch (err) {
         if (err instanceof AppError && err.code === "INSUFFICIENT_FUNDS") {
           this.hooks.notifyUser(
             entry.userId,
             "INSUFFICIENT_FUNDS",
-            `Not enough ETB to join this round. Top up your wallet and try the next round.`,
+            `Not enough ETB to join this round. Top up your Play Wallet and try the next round.`,
           );
         } else {
           console.error("[bingo] buy-in failed", table.roundId, entry.userId, err);
@@ -444,9 +444,8 @@ export class BingoEngine {
     if (!this.running) {
       // Server stopping mid-lock: return the coins that were just debited.
       for (const player of accepted) {
-        await moveCoins(this.db, {
+        await creditRefund(this.db, {
           userId: player.userId,
-          type: "refund",
           amount: table.stake * player.cartelas.length,
           idempotencyKey: `bingo:${table.roundId}:refund:${player.userId}`,
           gameId: table.roundId,
@@ -504,7 +503,7 @@ export class BingoEngine {
       }
     }
 
-    for (const wallet of wallets) this.hooks.walletUpdated(wallet.userId, wallet.balance);
+    for (const wallet of wallets) this.hooks.walletUpdated(wallet.userId, wallet.wallet);
     this.hooks.tableChanged(table.stake);
     this.scheduleCall(table);
   }
@@ -659,13 +658,13 @@ export class BingoEngine {
     table.winners = winners;
     const primary = winners[0] ?? null;
     const called = [...table.called];
-    let walletUpdates: { userId: string; balance: number }[] = [];
+    let walletUpdates: { userId: string; wallet: WalletBalances }[] = [];
     let settled = false;
 
     // The ledger writes are idempotent, so a transient database error can be
     // retried safely without paying a winner twice.
     for (let attempt = 1; attempt <= 3 && !settled; attempt += 1) {
-      const pending: { userId: string; balance: number }[] = [];
+      const pending: { userId: string; wallet: WalletBalances }[] = [];
       try {
         await this.db.transaction(async (tx) => {
           const now = new Date(finishedAt);
@@ -707,29 +706,31 @@ export class BingoEngine {
                 [winner.prize, winner.pattern, now, table.roundId, winner.userId, winner.cartela],
               );
               if (winner.prize <= 0) continue;
+              // Bingo winnings always go to the withdrawable Main Wallet.
               const move = await moveCoins(tx, {
                 userId: winner.userId,
                 type: "line_win",
                 amount: winner.prize,
                 idempotencyKey: `bingo:${table.roundId}:win:${winner.userId}:${winner.cartela}`,
+                walletKind: "main",
                 gameId: table.roundId,
                 metadata: { code: table.code, cartela: winner.cartela, pattern: winner.pattern },
               });
-              pending.push({ userId: winner.userId, balance: move.balance });
+              pending.push({ userId: winner.userId, wallet: move });
             }
           } else {
-            // Nobody claimed: refund the players who were still in the round.
+            // Nobody claimed: refund the players who were still in the round,
+            // restoring each player's original Play/Main buy-in split.
             for (const player of table.players) {
               if (table.leftUserIds.has(player.userId)) continue;
-              const move = await moveCoins(tx, {
+              const move = await creditRefund(tx, {
                 userId: player.userId,
-                type: "refund",
                 amount: table.stake * player.cartelas.length,
                 idempotencyKey: `bingo:${table.roundId}:refund:${player.userId}`,
                 gameId: table.roundId,
                 metadata: { code: table.code, reason: "no_winner" },
               });
-              pending.push({ userId: player.userId, balance: move.balance });
+              pending.push({ userId: player.userId, wallet: move });
             }
           }
         });
@@ -745,7 +746,7 @@ export class BingoEngine {
 
     if (!this.running) return { winners };
 
-    for (const update of walletUpdates) this.hooks.walletUpdated(update.userId, update.balance);
+    for (const update of walletUpdates) this.hooks.walletUpdated(update.userId, update.wallet);
     this.hooks.tableChanged(table.stake);
 
     table.phaseTimer = setTimeout(() => {

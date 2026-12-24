@@ -10,7 +10,7 @@ import type { GameEngine } from "./game/engine";
 import { isBingoStake, type BingoEngine } from "./game/bingoEngine";
 import { listBingoHistory } from "./services/bingoHistory";
 import { loginOrRegister } from "./services/users";
-import { getBalance, listLedger } from "./services/wallet";
+import { getWallet, listLedger } from "./services/wallet";
 import { adminAdjustBalance } from "./services/admin";
 import { notifyPaymentDecision } from "./services/notifications";
 import { getLeaderboard, getUserHistory } from "./services/stats";
@@ -169,7 +169,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
     const u = user.rows[0];
     if (u.is_banned) throw new AppError("BANNED", "This account is banned", 403);
     await db.query("UPDATE users SET last_seen_at = $1 WHERE id = $2", [new Date(), session.id]);
-    const balance = await getBalance(db, session.id);
+    const wallet = await getWallet(db, session.id);
     res.json({
       user: {
         id: u.id,
@@ -182,7 +182,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
         referralCode: u.referral_code,
         phone: u.phone,
       },
-      balance,
+      ...wallet,
     });
   });
 
@@ -284,6 +284,8 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
     res.json({
       created,
       balance: result.balance,
+      playBalance: result.playBalance,
+      mainBalance: result.mainBalance,
       language: result.user.language,
       referralCode: result.user.referralCode,
     });
@@ -304,7 +306,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
       return;
     }
     const u = user.rows[0];
-    const balance = await getBalance(db, u.id);
+    const wallet = await getWallet(db, u.id);
     const entries = await listLedger(db, u.id, 5);
     const gamesPlayed = await countFinishedGames(db, u.id);
     res.json({
@@ -312,7 +314,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
       telegramId,
       firstName: u.first_name,
       username: u.username,
-      balance,
+      ...wallet,
       language: u.language,
       referralCode: u.referral_code,
       isBanned: u.is_banned,
@@ -472,6 +474,8 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
     amount: z.number().int().refine((v) => v !== 0, "Amount must be non-zero"),
     reason: z.string().min(1).max(500),
     idempotencyKey: z.string().min(1).max(128),
+    // Defaults to the withdrawable Main Wallet when omitted.
+    walletKind: z.enum(["main", "play"]).optional(),
   });
 
   router.post("/admin/adjust", requireAuth, actionLimiter, async (req, res) => {

@@ -23,7 +23,7 @@ export function paymentDecisionMessage(
   if (kind === "deposit") {
     if (decision === "approved") {
       return en
-        ? `✅ Your deposit of ${formatted} ETB via Telebirr was confirmed and your balance was credited.`
+        ? `✅ Your deposit of ${formatted} ETB via Telebirr was confirmed and credited to your Play Wallet.`
         : `✅ የ${formatted} ብር በቴሌብር ማስገቢያዎ ተረጋግጧል። ወደ ቦርሳዎ ተጨምሯል።`;
     }
     return en

@@ -120,7 +120,7 @@ export function ProfileScreen() {
         <p className="gold-text mt-2 text-sm font-black">JAH BINGO</p>
         <p className="mt-1 text-[10px] text-white/40">Mini App v1.0.0 • Live server</p>
         <p className="mt-2 text-[10px] leading-relaxed text-white/35">
-          Playable inside Telegram. ETB balances, deposits and withdrawals are for demo play only.
+          Playable inside Telegram. Deposits, bonuses and winnings are tracked in your Play and Main wallets.
         </p>
       </section>
     </div>

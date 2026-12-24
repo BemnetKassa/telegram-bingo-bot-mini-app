@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BingoHistoryEntry, LedgerEntryView, PublicConfig } from "@bingo/shared";
+import type { BingoHistoryEntry, LedgerEntryView, PublicConfig, WalletBalances } from "@bingo/shared";
 import { GameStore, type GameStoreState, type ProfileInfo } from "../src/store/gameStore";
 import {
   MockGameService,
@@ -76,7 +76,7 @@ function blankRound(stake: Stake = 10): RoundState {
 class FakeGameService implements GameService {
   private state: RoundState = blankRound();
   private stateListeners = new Set<(state: RoundState) => void>();
-  private walletListeners = new Set<(balance: number) => void>();
+  private walletListeners = new Set<(wallet: WalletBalances) => void>();
   private noticeListeners = new Set<(notice: ServiceNotice) => void>();
   readonly stakes: Stake[] = [];
   readonly selections: (number | null)[] = [];
@@ -95,7 +95,7 @@ class FakeGameService implements GameService {
     this.stateListeners.add(listener);
     return () => this.stateListeners.delete(listener);
   }
-  subscribeWallet(listener: (balance: number) => void): () => void {
+  subscribeWallet(listener: (wallet: WalletBalances) => void): () => void {
     this.walletListeners.add(listener);
     return () => this.walletListeners.delete(listener);
   }
@@ -135,8 +135,10 @@ class FakeGameService implements GameService {
     this.state = state;
     for (const listener of [...this.stateListeners]) listener(state);
   }
-  emitWallet(balance: number): void {
-    for (const listener of [...this.walletListeners]) listener(balance);
+  emitWallet(wallet: number | WalletBalances): void {
+    const payload: WalletBalances =
+      typeof wallet === "number" ? { balance: wallet, playBalance: 0, mainBalance: wallet } : wallet;
+    for (const listener of [...this.walletListeners]) listener(payload);
   }
   emitNotice(notice: ServiceNotice): void {
     for (const listener of [...this.noticeListeners]) listener(notice);
@@ -168,7 +170,15 @@ async function flush(times = 8): Promise<void> {
 }
 
 const LEDGER: LedgerEntryView[] = [
-  { id: "l1", type: "signup_grant", amount: 10, balanceAfter: 10, gameId: null, createdAt: "2026-01-01T00:00:00.000Z" },
+  {
+    id: "l1",
+    type: "signup_grant",
+    amount: 10,
+    balanceAfter: 10,
+    walletKind: "play",
+    gameId: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  },
 ];
 
 const HISTORY: BingoHistoryEntry[] = [
@@ -202,7 +212,7 @@ const PAYMENTS: PaymentRequestView[] = [
 const CONFIG: PublicConfig = { botUsername: "bingo_bot", startingGrant: 10, referralBonus: 100 };
 
 function makeAccount(overrides: Partial<AccountApi> = {}) {
-  let serverBalance = 777;
+  let serverWallet: WalletBalances = { balance: 777, playBalance: 0, mainBalance: 777 };
   const account: AccountApi = {
     me: vi.fn(async () => ({
       user: {
@@ -216,7 +226,7 @@ function makeAccount(overrides: Partial<AccountApi> = {}) {
         referralCode: "ABC123",
         phone: null,
       },
-      balance: serverBalance,
+      ...serverWallet,
     })),
     ledger: vi.fn(async () => LEDGER),
     history: vi.fn(async () => HISTORY),
@@ -224,7 +234,11 @@ function makeAccount(overrides: Partial<AccountApi> = {}) {
     config: vi.fn(async () => CONFIG),
     ...overrides,
   };
-  return { account, setServerBalance: (n: number) => (serverBalance = n) };
+  return {
+    account,
+    setServerBalance: (n: number) => (serverWallet = { balance: n, playBalance: 0, mainBalance: n }),
+    setServerWallet: (wallet: WalletBalances) => (serverWallet = wallet),
+  };
 }
 
 let store: GameStore | null = null;
@@ -299,6 +313,14 @@ describe("GameStore resume & real-time sync", () => {
     // Wallet balance only changes when the backend says so.
     service.emitWallet(540);
     expect(store.getState().balance).toBe(540);
+    expect(store.getState().playBalance).toBe(0);
+    expect(store.getState().mainBalance).toBe(540);
+
+    // Split pushes update Play and Main wallets independently.
+    service.emitWallet({ balance: 45, playBalance: 15, mainBalance: 30 });
+    expect(store.getState().balance).toBe(45);
+    expect(store.getState().playBalance).toBe(15);
+    expect(store.getState().mainBalance).toBe(30);
   });
 
   it("resumes a cartela reservation and otherwise waits on the lobby", () => {
@@ -858,6 +880,36 @@ describe("GameStore backend account integration", () => {
 
     store.openDeposit();
     expect(open).toHaveBeenCalledWith("https://t.me/bingo_bot", "_blank", "noopener,noreferrer");
+  });
+
+  it("tracks the Play and Main wallet split from login, account refresh and a Play-first buy-in", async () => {
+    const { account, setServerWallet } = makeAccount();
+    const service = new FakeGameService();
+    store = new GameStore({
+      profile: PROFILE,
+      balance: 80,
+      playBalance: 50,
+      mainBalance: 30,
+      service,
+      account,
+    });
+    expect(store.getState().balance).toBe(80);
+    expect(store.getState().playBalance).toBe(50);
+    expect(store.getState().mainBalance).toBe(30);
+
+    await flush();
+    // The account snapshot replaces all three values.
+    setServerWallet({ balance: 90, playBalance: 90, mainBalance: 0 });
+    await store.refreshWallet();
+    expect(store.getState()).toMatchObject({ balance: 90, playBalance: 90, mainBalance: 0 });
+
+    // Winning credits only the Main Wallet.
+    service.emitWallet({ balance: 110, playBalance: 90, mainBalance: 20 });
+    expect(store.getState()).toMatchObject({ balance: 110, playBalance: 90, mainBalance: 20 });
+
+    // A 10 ETB entry is covered by the total balance across both wallets.
+    store.play(10);
+    expect(store.getState().view).toBe("cartela");
   });
 
   it("submits claims asynchronously, uses server reasons on failure and refreshes data after a round", async () => {

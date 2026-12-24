@@ -188,9 +188,13 @@ export async function createPaymentRequest(db: Db, config: AppConfig, input: Cre
         400,
       );
     }
+    // Only the Main Wallet (winnings + existing balances) is withdrawable; Play Wallet
+    // credit from deposits/welcome/referral bonuses can only be used for games.
     const balance = await db.query<{ balance: number }>("SELECT balance FROM wallets WHERE user_id = $1", [input.userId]);
     const current = Number(balance.rows[0]?.balance ?? 0);
-    if (input.amount > current) throw new AppError("INSUFFICIENT_FUNDS", "Insufficient balance", 400);
+    if (input.amount > current) {
+      throw new AppError("INSUFFICIENT_FUNDS", "Insufficient withdrawable Main Wallet balance", 400);
+    }
   }
 
   const id = randomUUID();
@@ -264,10 +268,16 @@ export async function findPaymentRequestByPrefix(db: Db, prefix: string): Promis
 
 export interface ReviewResult {
   request: PaymentRequestView;
+  /** Total of Play + Main wallets after approval. */
   balance: number;
+  playBalance: number;
+  mainBalance: number;
 }
 
-/** Approves a pending request: credits deposits, debits withdrawals, both idempotently. */
+/**
+ * Approves a pending request: deposits are credited to the Play Wallet,
+ * withdrawals are debited from the Main Wallet, both idempotently.
+ */
 export async function approvePaymentRequest(db: Db, requestId: string, adminUserId: string | null): Promise<ReviewResult> {
   const result = await db.transaction(async (tx) => {
     const found = await tx.query<PaymentRequestRow>("SELECT * FROM payment_requests WHERE id = $1 FOR UPDATE", [requestId]);
@@ -276,11 +286,13 @@ export async function approvePaymentRequest(db: Db, requestId: string, adminUser
     if (row.status !== "pending") throw new AppError("ALREADY_REVIEWED", `Request is already ${row.status}`, 409);
 
     const amount = Number(row.amount);
+    const isDeposit = row.kind === "deposit";
     const move = await moveCoins(tx, {
       userId: row.user_id,
-      type: row.kind === "deposit" ? "deposit" : "withdrawal",
-      amount: row.kind === "deposit" ? amount : -amount,
+      type: isDeposit ? "deposit" : "withdrawal",
+      amount: isDeposit ? amount : -amount,
       idempotencyKey: `payment:${row.id}`,
+      walletKind: isDeposit ? "play" : "main",
       metadata: { requestId: row.id, method: row.method, phone: row.phone },
     });
 
@@ -290,7 +302,12 @@ export async function approvePaymentRequest(db: Db, requestId: string, adminUser
        WHERE id = $4 RETURNING *`,
       [now, adminUserId, move.entryId, row.id],
     );
-    return { request: toView(updated.rows[0]), balance: move.balance };
+    return {
+      request: toView(updated.rows[0]),
+      balance: move.balance,
+      playBalance: move.playBalance,
+      mainBalance: move.mainBalance,
+    };
   });
   return result;
 }

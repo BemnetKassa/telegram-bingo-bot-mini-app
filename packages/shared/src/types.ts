@@ -115,7 +115,21 @@ export interface GameResult {
   myPayout: number;
 }
 
-export interface MeResponse {
+/**
+ * Two-wallet model:
+ * - "play": deposits, welcome bonus and referral bonuses. Used first for buy-ins, never withdrawable.
+ * - "main": Bingo winnings and existing balances. Withdrawable once the 10-game rule is met.
+ */
+export type WalletKind = "main" | "play";
+
+export interface WalletBalances {
+  /** Total of both wallets (playBalance + mainBalance). */
+  balance: number;
+  playBalance: number;
+  mainBalance: number;
+}
+
+export interface MeResponse extends WalletBalances {
   user: {
     id: string;
     telegramId: number;
@@ -127,7 +141,6 @@ export interface MeResponse {
     referralCode: string;
     phone: string | null;
   };
-  balance: number;
 }
 
 export interface LedgerEntryView {
@@ -135,6 +148,8 @@ export interface LedgerEntryView {
   type: string;
   amount: number;
   balanceAfter: number;
+  /** Which wallet bucket this entry belongs to. */
+  walletKind: WalletKind;
   gameId: string | null;
   createdAt: string;
 }
@@ -200,6 +215,6 @@ export interface ServerToClientEvents {
   "game:started": (payload: { roomId: string; gameId: string }) => void;
   "game:finished": (payload: GameResult) => void;
   "claim:result": (payload: ClaimResult) => void;
-  "wallet:update": (payload: { balance: number }) => void;
+  "wallet:update": (payload: WalletBalances) => void;
   "error:message": (payload: { code: string; message: string }) => void;
 }

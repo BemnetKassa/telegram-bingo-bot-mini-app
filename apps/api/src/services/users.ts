@@ -44,7 +44,10 @@ export interface PublicUser {
 export interface LoginResult {
   token: string;
   user: PublicUser;
+  /** Total of Play + Main wallets. */
   balance: number;
+  playBalance: number;
+  mainBalance: number;
   startedParam?: string;
 }
 
@@ -126,11 +129,13 @@ export async function loginOrRegister(db: Db, config: AppConfig, params: LoginPa
       );
       await tx.query("INSERT INTO wallets (user_id, balance, updated_at) VALUES ($1, 0, $2)", [id, now]);
       if (config.startingGrant > 0) {
+        // The welcome bonus is Play Wallet credit (usable for games, not withdrawable).
         await moveCoins(tx, {
           userId: id,
           type: "signup_grant",
           amount: config.startingGrant,
           idempotencyKey: `signup:${id}`,
+          walletKind: "play",
         });
       }
       if (referredBy) {
@@ -145,8 +150,13 @@ export async function loginOrRegister(db: Db, config: AppConfig, params: LoginPa
       user = created.rows[0];
     }
 
-    const wallet = await tx.query<{ balance: number }>("SELECT balance FROM wallets WHERE user_id = $1", [user.id]);
-    return { user, balance: Number(wallet.rows[0]?.balance ?? 0), newReferral };
+    const wallet = await tx.query<{ balance: number; play_balance: number }>(
+      "SELECT balance, play_balance FROM wallets WHERE user_id = $1",
+      [user.id],
+    );
+    const mainBalance = Number(wallet.rows[0]?.balance ?? 0);
+    const playBalance = Number(wallet.rows[0]?.play_balance ?? 0);
+    return { user, balance: mainBalance + playBalance, playBalance, mainBalance, newReferral };
   });
 
   const publicUser = toPublicUser(result.user);
@@ -157,7 +167,13 @@ export async function loginOrRegister(db: Db, config: AppConfig, params: LoginPa
     firstName: publicUser.firstName,
   };
   const token = signSession(sessionUser, config.jwtSecret, config.jwtTtlSeconds);
-  return { token, user: publicUser, balance: result.balance };
+  return {
+    token,
+    user: publicUser,
+    balance: result.balance,
+    playBalance: result.playBalance,
+    mainBalance: result.mainBalance,
+  };
 }
 
 export async function getUserById(db: Db, userId: string): Promise<UserRow | null> {

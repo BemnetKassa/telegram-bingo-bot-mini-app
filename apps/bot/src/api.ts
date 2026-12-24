@@ -5,13 +5,17 @@ export interface BotLedgerEntry {
   type: string;
   amount: number;
   balanceAfter: number;
+  walletKind?: "main" | "play";
   gameId: string | null;
   createdAt: string;
 }
 
 export interface BotRegisterResult {
   created: boolean;
+  /** Total of Play + Main wallets. */
   balance: number;
+  playBalance: number;
+  mainBalance: number;
   language: "en" | "am";
   referralCode: string;
 }
@@ -21,7 +25,12 @@ export interface BotProfile {
   telegramId: number;
   firstName?: string;
   username?: string | null;
+  /** Total of Play + Main wallets. */
   balance?: number;
+  /** Deposits, welcome bonus and referral bonuses — used for entries, not withdrawable. */
+  playBalance?: number;
+  /** Winnings + pre-split balances — withdrawable after the 10-game rule. */
+  mainBalance?: number;
   language?: "en" | "am";
   referralCode?: string;
   isBanned?: boolean;
@@ -143,7 +152,15 @@ export function adminApprove(
   config: BotConfig,
   telegramId: number,
   requestId: string,
-): Promise<{ request: BotPaymentRequest; balance: number; telegramId: number; firstName: string; language: "en" | "am" }> {
+): Promise<{
+  request: BotPaymentRequest;
+  balance: number;
+  playBalance: number;
+  mainBalance: number;
+  telegramId: number;
+  firstName: string;
+  language: "en" | "am";
+}> {
   return call(config, "/api/bot/admin/payments/approve", { method: "POST", body: { telegramId, requestId } });
 }
 

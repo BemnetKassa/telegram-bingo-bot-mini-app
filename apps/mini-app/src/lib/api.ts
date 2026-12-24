@@ -112,18 +112,31 @@ export interface AdminAdjustInput {
   amount: number;
   reason: string;
   idempotencyKey: string;
+  /** Wallet bucket to adjust. Defaults to the withdrawable Main Wallet. */
+  walletKind?: "main" | "play";
 }
 
 export interface AdminAdjustResult {
   userId: string;
+  /** Total of Play + Main wallets. */
   balance: number;
+  playBalance: number;
+  mainBalance: number;
+  walletKind: "main" | "play";
   duplicate: boolean;
+}
+
+export interface AdminApproveResult {
+  request: PaymentRequestView;
+  balance: number;
+  playBalance: number;
+  mainBalance: number;
 }
 
 /** Admin-only endpoints (the API enforces the admin role). */
 export interface AdminApi {
   payments(status?: PaymentRequestView["status"]): Promise<AdminPaymentRequestView[]>;
-  approvePayment(id: string): Promise<{ request: PaymentRequestView; balance: number }>;
+  approvePayment(id: string): Promise<AdminApproveResult>;
   rejectPayment(id: string, reason?: string): Promise<{ request: PaymentRequestView }>;
   adjust(input: AdminAdjustInput): Promise<AdminAdjustResult>;
   audit(limit?: number): Promise<AdminAuditRow[]>;
@@ -134,7 +147,7 @@ export function createAdminApi(token: string): AdminApi {
     payments: async (status = "pending") =>
       (await request<{ requests: AdminPaymentRequestView[] }>(`/api/admin/payments?status=${encodeURIComponent(status)}`, { token })).requests,
     approvePayment: (id) =>
-      request<{ request: PaymentRequestView; balance: number }>(`/api/admin/payments/${encodeURIComponent(id)}/approve`, {
+      request<AdminApproveResult>(`/api/admin/payments/${encodeURIComponent(id)}/approve`, {
         method: "POST",
         token,
       }),

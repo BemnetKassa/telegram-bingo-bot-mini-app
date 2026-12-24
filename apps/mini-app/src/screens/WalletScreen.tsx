@@ -57,31 +57,55 @@ export function WalletScreen() {
         </button>
       </header>
 
-      {/* Balance */}
-      <section className="mt-4 rounded-3xl glass-gold p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-amber-200/75">
-              <IconCoin width={13} height={13} />
-              Wallet Balance
-            </p>
-            <p className="mt-1 text-3xl font-black tabular-nums text-white">
-              {formatNumber(state.balance)}{" "}
-              <span className="text-sm font-bold text-white/45">ETB</span>
-            </p>
+      {/* Wallets */}
+      <section className="mt-4 grid grid-cols-1 gap-2.5">
+        <div className="rounded-3xl glass-gold p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-amber-200/75">
+                <IconCoin width={13} height={13} />
+                Play Wallet
+              </p>
+              <p className="mt-1 text-3xl font-black tabular-nums text-white">
+                {formatNumber(state.playBalance)}{" "}
+                <span className="text-sm font-bold text-white/45">ETB</span>
+              </p>
+            </div>
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-orange-400 text-[#2a1600] shadow-lg shadow-orange-900/30">
+              <IconWallet width={24} height={24} />
+            </span>
           </div>
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 to-orange-400 text-[#2a1600] shadow-lg shadow-orange-900/30">
-            <IconWallet width={24} height={24} />
-          </span>
+          <p className="mt-2 text-[10px] leading-relaxed text-white/45">
+            Deposits, welcome bonus and referral bonuses. Used first for the 10 ETB table and not
+            withdrawable.
+          </p>
+          <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-400/10 px-2.5 py-1 text-[10px] font-bold text-emerald-200 ring-1 ring-emerald-300/20">
+            <IconGift width={12} height={12} />
+            {formatNumber(welcomeBonus)} ETB welcome bonus credited to your Play Wallet
+          </p>
         </div>
-        <p className="mt-2 text-[10px] leading-relaxed text-white/45">
-          One ETB balance for the 10 ETB table. Your stake is deducted when a round goes live and Bingo
-          winnings are credited back instantly.
-        </p>
-        <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-400/10 px-2.5 py-1 text-[10px] font-bold text-emerald-200 ring-1 ring-emerald-300/20">
-          <IconGift width={12} height={12} />
-          {formatNumber(welcomeBonus)} ETB welcome bonus credited on registration
-        </p>
+
+        <div className="rounded-3xl glass p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-emerald-200/75">
+                <IconCoin width={13} height={13} />
+                Main Wallet · Withdrawable
+              </p>
+              <p className="mt-1 text-3xl font-black tabular-nums text-white">
+                {formatNumber(state.mainBalance)}{" "}
+                <span className="text-sm font-bold text-white/45">ETB</span>
+              </p>
+            </div>
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-300 to-teal-500 text-white shadow-lg shadow-emerald-900/30">
+              <IconWallet width={24} height={24} />
+            </span>
+          </div>
+          <p className="mt-2 text-[10px] leading-relaxed text-white/45">
+            Bingo winnings are credited here instantly. Withdraw from the Telegram bot via Telebirr once
+            you meet the withdrawal requirements.
+          </p>
+        </div>
       </section>
 
       {/* Actions */}
@@ -96,8 +120,9 @@ export function WalletScreen() {
         </button>
       </section>
       <p className="mt-2 px-1 text-[10px] leading-relaxed text-white/40">
-        Deposits are Telebirr-only and handled in the Telegram bot menu. Withdrawals are reviewed there
-        too. Your balance updates here once a request is approved.
+        Deposits are Telebirr-only and credited to your Play Wallet from the Telegram bot menu. Withdrawals
+        are paid from your Main Wallet and reviewed there too. Your wallets update here once a request is
+        approved.
       </p>
 
       {/* Payment requests */}
@@ -150,7 +175,8 @@ export function WalletScreen() {
                     {LEDGER_LABELS[entry.type] ?? entry.type}
                   </p>
                   <p className="mt-0.5 text-[10px] font-medium text-white/40">
-                    {formatDateTime(timestamp(entry.createdAt))} • Balance {formatNumber(entry.balanceAfter)}
+                    {formatDateTime(timestamp(entry.createdAt))} • {entry.walletKind === "play" ? "Play Wallet" : "Main Wallet"}{" "}
+                    {formatNumber(entry.balanceAfter)}
                   </p>
                 </div>
                 <span
@@ -167,7 +193,9 @@ export function WalletScreen() {
         )}
       </section>
 
-      <p className="mt-4 text-center text-[10px] text-white/30">Demo ETB only — no real money is involved.</p>
+      <p className="mt-4 text-center text-[10px] text-white/30">
+        Deposits and bonuses go to Play Wallet · Winnings go to Main Wallet (withdrawable).
+      </p>
     </div>
   );
 }

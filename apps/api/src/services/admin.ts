@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { WalletKind } from "@bingo/shared";
 import type { Db } from "../db/types";
 import { AppError } from "../errors";
 import type { SessionUser } from "../auth/jwt";
@@ -10,11 +11,17 @@ export interface AdminAdjustInput {
   amount: number;
   reason: string;
   idempotencyKey: string;
+  /** Wallet bucket to adjust. Defaults to "main" (withdrawable). */
+  walletKind?: WalletKind;
 }
 
 export interface AdminAdjustResult {
   userId: string;
+  /** Total of Play + Main wallets. */
   balance: number;
+  playBalance: number;
+  mainBalance: number;
+  walletKind: WalletKind;
   duplicate: boolean;
 }
 
@@ -24,6 +31,7 @@ export async function adminAdjustBalance(db: Db, admin: SessionUser, input: Admi
   if (!input.reason || !input.reason.trim()) throw new AppError("VALIDATION", "A reason is required");
   if (!input.idempotencyKey || !input.idempotencyKey.trim()) throw new AppError("VALIDATION", "idempotencyKey is required");
   if (!Number.isInteger(input.amount) || input.amount === 0) throw new AppError("VALIDATION", "Amount must be a non-zero integer");
+  const walletKind: WalletKind = input.walletKind ?? "main";
 
   return db.transaction(async (tx) => {
     const target = input.targetUserId
@@ -39,7 +47,8 @@ export async function adminAdjustBalance(db: Db, admin: SessionUser, input: Admi
       type: input.amount > 0 ? "admin_credit" : "admin_debit",
       amount: input.amount,
       idempotencyKey: `admin:${input.idempotencyKey}`,
-      metadata: { reason: input.reason.trim(), adminId: admin.id },
+      walletKind,
+      metadata: { reason: input.reason.trim(), adminId: admin.id, walletKind },
     });
 
     if (!move.duplicate) {
@@ -50,11 +59,23 @@ export async function adminAdjustBalance(db: Db, admin: SessionUser, input: Admi
           randomUUID(),
           admin.id,
           targetId,
-          JSON.stringify({ amount: input.amount, reason: input.reason.trim(), idempotencyKey: input.idempotencyKey }),
+          JSON.stringify({
+            amount: input.amount,
+            reason: input.reason.trim(),
+            idempotencyKey: input.idempotencyKey,
+            walletKind,
+          }),
           new Date(),
         ],
       );
     }
-    return { userId: targetId, balance: move.balance, duplicate: move.duplicate };
+    return {
+      userId: targetId,
+      balance: move.balance,
+      playBalance: move.playBalance,
+      mainBalance: move.mainBalance,
+      walletKind: move.walletKind,
+      duplicate: move.duplicate,
+    };
   });
 }

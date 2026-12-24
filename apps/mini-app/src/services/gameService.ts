@@ -1,3 +1,4 @@
+import type { WalletBalances } from "@bingo/shared";
 import {
   CARTELA_COUNT,
   MAX_CARTELAS_PER_PLAYER,
@@ -73,8 +74,8 @@ export interface ServiceNotice {
 export interface GameService {
   getState(): RoundState;
   subscribe(listener: (state: RoundState) => void): () => void;
-  /** Authoritative wallet balance pushed by the backend (buy-in/win/refund). */
-  subscribeWallet(listener: (balance: number) => void): () => void;
+  /** Authoritative Play/Main wallet balances pushed by the backend (buy-in/win/refund). */
+  subscribeWallet(listener: (wallet: WalletBalances) => void): () => void;
   /** Connection problems and asynchronous server notices. */
   subscribeNotices(listener: (notice: ServiceNotice) => void): () => void;
   /** Choose the 10 ETB stake table to watch and play. */
@@ -124,7 +125,7 @@ type Timer = ReturnType<typeof setTimeout> | null;
 export class MockGameService implements GameService {
   private state: RoundState;
   private listeners = new Set<(state: RoundState) => void>();
-  private walletListeners = new Set<(balance: number) => void>();
+  private walletListeners = new Set<(wallet: WalletBalances) => void>();
   private noticeListeners = new Set<(notice: ServiceNotice) => void>();
   private registrationTimer: Timer = null;
   private callTimer: Timer = null;
@@ -167,7 +168,7 @@ export class MockGameService implements GameService {
     };
   }
 
-  subscribeWallet(listener: (balance: number) => void): () => void {
+  subscribeWallet(listener: (wallet: WalletBalances) => void): () => void {
     this.walletListeners.add(listener);
     return () => {
       this.walletListeners.delete(listener);

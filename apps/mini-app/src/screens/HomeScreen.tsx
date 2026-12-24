@@ -68,15 +68,20 @@ export function HomeScreen() {
         </div>
 
         <div className="mt-3.5 flex items-center justify-between gap-2 px-1 text-[10px] font-semibold text-white/40">
-          <span>
-            Balance: <span className="font-black text-emerald-300">{formatNumber(state.balance)}</span> ETB
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span>
+              Play: <span className="font-black text-amber-200">{formatNumber(state.playBalance)}</span> ETB
+            </span>
+            <span>
+              Main: <span className="font-black text-emerald-300">{formatNumber(state.mainBalance)}</span> ETB
+            </span>
           </span>
           {roundLive && <span className="text-amber-300/80">Round in progress — Play to watch</span>}
         </div>
       </section>
 
       <p className="mt-6 text-center text-[10px] font-medium tracking-wide text-white/30">
-        Demo play only • No real money involved
+        Deposits go to Play Wallet • Winnings go to Main Wallet (withdrawable)
       </p>
     </div>
   );

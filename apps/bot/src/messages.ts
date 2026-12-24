@@ -45,7 +45,7 @@ export interface BotMessages {
   playTitle: string;
   // wallet / balance
   walletTitle: string;
-  balanceLabel: (balance: number) => string;
+  balanceLabel: (playBalance: number, mainBalance: number) => string;
   phoneLine: (phone: string) => string;
   gamesLine: (played: number, min: number) => string;
   recentLabel: string;
@@ -94,7 +94,14 @@ export interface BotMessages {
   adminOnly: string;
   adminPendingTitle: string;
   adminNoPending: string;
-  adminApproved: (kindLabel: string, amount: number, name: string, balance: number) => string;
+  adminApproved: (
+    kindLabel: string,
+    amount: number,
+    name: string,
+    balance: number,
+    playBalance: number,
+    mainBalance: number,
+  ) => string;
   adminRejected: (kindLabel: string, amount: number, name: string) => string;
   adminUsage: string;
   kindLabels: { deposit: string; withdrawal: string };
@@ -167,8 +174,13 @@ const en: BotMessages = {
   notRegistered: "📝 You need to register with your phone number first.",
   registerButton: "📝 Register",
   playTitle: "🎮 <b>Play</b>\n\nTap the button below to open the game.",
-  walletTitle: "💰 <b>Your balance</b>",
-  balanceLabel: (balance) => `Balance: <b>${balance.toLocaleString("en-US")}</b> ETB`,
+  walletTitle: "💰 <b>Your wallets</b>",
+  balanceLabel: (playBalance, mainBalance) =>
+    [
+      `🎮 Play Wallet: <b>${playBalance.toLocaleString("en-US")}</b> ETB`,
+      `🏦 Main Wallet: <b>${mainBalance.toLocaleString("en-US")}</b> ETB`,
+      "<i>Deposits and bonuses go to your Play Wallet and are used for game entries. Winnings go to your Main Wallet and can be withdrawn once you meet the requirements.</i>",
+    ].join("\n"),
   phoneLine: (phone) => `Phone: ${phone}`,
   gamesLine: (played, min) => `Games played: ${played} (need ${min} to withdraw)`,
   recentLabel: "<b>Recent activity</b>",
@@ -198,13 +210,13 @@ const en: BotMessages = {
       `Send your money to this ${methodLabel} account:`,
       `<code>${account}</code>`,
       "",
-      "Then type the amount you sent (in ETB) in your next message. An admin will confirm it and credit your ETB balance.",
+      "Then type the amount you sent (in ETB) in your next message. An admin will confirm it and credit your Play Wallet.",
     ].join("\n"),
   depositNoAccount: (methodLabel) => `⚠️ The demo ${methodLabel} account is not configured yet. Please contact support.`,
   depositAskAmount: "💵 Type the amount you sent in Birr (whole number):",
   amountInvalid: "⚠️ Enter a valid whole number.",
   depositCreated: (amount, methodLabel) =>
-    `✅ Deposit request of ${amount.toLocaleString("en-US")} ETB via ${methodLabel} received. You will be credited once an admin confirms it.`,
+    `✅ Deposit request of ${amount.toLocaleString("en-US")} ETB via ${methodLabel} received. Your Play Wallet will be credited once an admin confirms it.`,
   withdrawTitle: "💸 <b>Withdraw</b>",
   withdrawLocked: (played, min) =>
     `❌ New players must play at least ${min} games before withdrawing.\n\nGames played: ${played}/${min}`,
@@ -219,6 +231,7 @@ const en: BotMessages = {
       "💸 <b>Confirm withdrawal</b>",
       "",
       `Withdrawal amount: <b>${amount.toLocaleString("en-US")}</b> ETB`,
+      "From: Main Wallet",
       `Telebirr number: <code>${phone}</code>`,
       "",
       "Please confirm the details above.",
@@ -227,7 +240,7 @@ const en: BotMessages = {
   withdrawExpired: "⚠️ This withdrawal request has expired. Please start again from Withdraw.",
   withdrawCreated: (amount, phone) =>
     `✅ Withdrawal request of ${amount.toLocaleString("en-US")} ETB to ${phone} received. An admin will process it manually.`,
-  withdrawNotEnough: "⚠️ You don't have enough ETB.",
+  withdrawNotEnough: "⚠️ You don't have enough withdrawable Main Wallet balance.",
   instruction: ["❓ <b>Instruction</b>", "", "To play the game:", "1. Register", "2. Deposit", "3. Play"].join("\n"),
   contactTitle: "☎️ <b>Contact Support</b>",
   contactLine: (admin) => `Message the admin: <a href="https://t.me/${admin}">@${admin}</a>`,
@@ -246,8 +259,8 @@ const en: BotMessages = {
   adminOnly: "⛔ This command is for admins only.",
   adminPendingTitle: "🧾 <b>Pending requests</b>",
   adminNoPending: "✅ No pending requests.",
-  adminApproved: (kindLabel, amount, name, balance) =>
-    `✅ Approved: ${name} — ${kindLabel} ${amount.toLocaleString("en-US")} (new balance ${balance.toLocaleString("en-US")})`,
+  adminApproved: (kindLabel, amount, name, balance, playBalance, mainBalance) =>
+    `✅ Approved: ${name} — ${kindLabel} ${amount.toLocaleString("en-US")} (new balance ${balance.toLocaleString("en-US")}: Play ${playBalance.toLocaleString("en-US")} · Main ${mainBalance.toLocaleString("en-US")})`,
   adminRejected: (kindLabel, amount, name) => `❌ Rejected: ${name} — ${kindLabel} ${amount.toLocaleString("en-US")}`,
   adminUsage: "Usage: /approve &lt;id&gt; or /reject &lt;id&gt; [reason]",
   kindLabels: { deposit: "Deposit", withdrawal: "Withdrawal" },
@@ -264,7 +277,7 @@ const en: BotMessages = {
       "",
       `/approve ${shortId} or /reject ${shortId} [reason]`,
     ].join("\n"),
-  notifyDepositApproved: (amount) => `✅ Your deposit of ${amount.toLocaleString("en-US")} ETB via Telebirr was confirmed and your balance was credited.`,
+  notifyDepositApproved: (amount) => `✅ Your deposit of ${amount.toLocaleString("en-US")} ETB via Telebirr was confirmed and credited to your Play Wallet.`,
   notifyDepositRejected: (reason) => `❌ Your deposit request was rejected.${reason ? `\nReason: ${reason}` : ""}`,
   notifyWithdrawApproved: (amount) => `✅ Your withdrawal of ${amount.toLocaleString("en-US")} ETB was approved.`,
   notifyWithdrawRejected: (reason) => `❌ Your withdrawal request was rejected.${reason ? `\nReason: ${reason}` : ""}`,
@@ -329,8 +342,13 @@ const am: BotMessages = {
   notRegistered: "📝 መጀመሪያ በስልክ ቁጥርዎ ይመዝገቡ።",
   registerButton: "📝 ይመዝገቡ",
   playTitle: "🎮 <b>ተጫወት</b>\n\nጨዋታውን ለመክፈት ከታች ያለውን ቁልፍ ይጫኑ።",
-  walletTitle: "💰 <b>የእርስዎ ቀሪ ሂሳብ</b>",
-  balanceLabel: (balance) => `ቀሪ ሂሳብ: <b>${balance.toLocaleString("en-US")}</b> ብር`,
+  walletTitle: "💰 <b>የእርስዎ ቦርሳዎች</b>",
+  balanceLabel: (playBalance, mainBalance) =>
+    [
+      `🎮 የመጫወቻ ቦርሳ: <b>${playBalance.toLocaleString("en-US")}</b> ብር`,
+      `🏦 ዋና ቦርሳ: <b>${mainBalance.toLocaleString("en-US")}</b> ብር`,
+      "<i>ተቀማጭ እና ጉርሻ ወደ መጫወቻ ቦርሳ ይገባል፤ ለጨዋታ መግቢያ ያገለግላል። ድሎች ወደ ዋና ቦርሳ ይገባሉ፤ መስፈርቱን ሲያሟሉ ሊወጡ ይችላሉ።</i>",
+    ].join("\n"),
   phoneLine: (phone) => `ስልክ: ${phone}`,
   gamesLine: (played, min) => `የተጫወቷቸው ጨዋታዎች: ${played} (ለማውጣት ${min} ያስፈልጋሉ)`,
   recentLabel: "<b>የቅርብ ግብይቶች</b>",
@@ -360,13 +378,13 @@ const am: BotMessages = {
       `በዚህ የ${methodLabel} አካውንት ገንዘብ ያስተላልፉ፦`,
       `<code>${account}</code>`,
       "",
-      "ከዚያ ያስተላለፉትን መጠን (በብር) በሚቀጥለው መልእክት ይጻፉ። አስተዳዳሪው ካረጋገጠ በኋላ ወደ ቦርሳዎ ይጨመራል።",
+      "ከዚያ ያስተላለፉትን መጠን (በብር) በሚቀጥለው መልእክት ይጻፉ። አስተዳዳሪው ካረጋገጠ በኋላ ወደ መጫወቻ ቦርሳዎ ይጨመራል።",
     ].join("\n"),
   depositNoAccount: (methodLabel) => `⚠️ የ${methodLabel} ዴሞ አካውንት ገና አልተዋቀረም። እባክዎ ድጋፍን ያግኙ።`,
   depositAskAmount: "💵 ያስተላለፉትን መጠን በብር (ሙሉ ቁጥር) ይጻፉ፦",
   amountInvalid: "⚠️ ትክክለኛ ሙሉ ቁጥር ያስገቡ።",
   depositCreated: (amount, methodLabel) =>
-    `✅ የ${amount.toLocaleString("en-US")} ብር በ${methodLabel} የማስገባት ጥያቄ ተቀብሏል። አስተዳዳሪው ሲያረጋግጠው ወደ ቦርሳዎ ይጨመራል።`,
+    `✅ የ${amount.toLocaleString("en-US")} ብር በ${methodLabel} የማስገባት ጥያቄ ተቀብሏል። አስተዳዳሪው ሲያረጋግጠው ወደ መጫወቻ ቦርሳዎ ይጨመራል።`,
   withdrawTitle: "💸 <b>ገንዘብ ማውጣት</b>",
   withdrawLocked: (played, min) =>
     `❌ አዲስ ተጠቃሚዎች ገንዘብ ለማውጣት ቢያንስ ${min} ጨዋታዎችን መጫወት አለባቸው።\n\nየተጫወቷቸው ጨዋታዎች: ${played}/${min}`,
@@ -381,6 +399,7 @@ const am: BotMessages = {
       "💸 <b>ማውጣቱን ያረጋግጡ</b>",
       "",
       `የማውጣት መጠን: <b>${amount.toLocaleString("en-US")}</b> ብር`,
+      "ከ: ዋና ቦርሳ",
       `የቴሌብር ቁጥር: <code>${phone}</code>`,
       "",
       "እባክዎ ከላይ ያለው መረጃ ትክክል መሆኑን ያረጋግጡ።",
@@ -389,7 +408,7 @@ const am: BotMessages = {
   withdrawExpired: "⚠️ ይህ የማውጣት ጥያቄ ጊዜው አልፏል። እባክዎ ከገንዘብ ማውጣት እንደገና ይጀምሩ።",
   withdrawCreated: (amount, phone) =>
     `✅ የ${amount.toLocaleString("en-US")} ብር ወደ ${phone} የማውጣት ጥያቄ ተቀብሏል። አስተዳዳሪው በእጅ ያስተካክለዋል።`,
-  withdrawNotEnough: "⚠️ በቂ ብር የለዎትም።",
+  withdrawNotEnough: "⚠️ ሊወጣ የሚችል የዋና ቦርሳ ቀሪ በቂ አይደለም።",
   instruction: ["❓ <b>መመሪያ</b>", "", "ጨዋታውን ለመጫወት፦", "1. ይመዝገቡ", "2. ገንዘብ ያስገቡ", "3. ይጫወቱ"].join("\n"),
   contactTitle: "☎️ <b>ድጋፍ</b>",
   contactLine: (admin) => `አስተዳዳሪውን ለማግኘት: <a href="https://t.me/${admin}">@${admin}</a>`,
@@ -408,8 +427,8 @@ const am: BotMessages = {
   adminOnly: "⛔ ይህ ትዕዛዝ ለአስተዳዳሪዎች ብቻ ነው።",
   adminPendingTitle: "🧾 <b>በመጠባበቅ ላይ ያሉ ጥያቄዎች</b>",
   adminNoPending: "✅ በመጠባበቅ ላይ ያሉ ጥያቄዎች የሉም።",
-  adminApproved: (kindLabel, amount, name, balance) =>
-    `✅ ተፈቅዷል: ${name} — ${kindLabel} ${amount.toLocaleString("en-US")} (አዲስ ቀሪ ${balance.toLocaleString("en-US")})`,
+  adminApproved: (kindLabel, amount, name, balance, playBalance, mainBalance) =>
+    `✅ ተፈቅዷል: ${name} — ${kindLabel} ${amount.toLocaleString("en-US")} (አዲስ ቀሪ ${balance.toLocaleString("en-US")}: መጫወቻ ${playBalance.toLocaleString("en-US")} · ዋና ${mainBalance.toLocaleString("en-US")})`,
   adminRejected: (kindLabel, amount, name) => `❌ ተቀባይነት አላገኘም: ${name} — ${kindLabel} ${amount.toLocaleString("en-US")}`,
   adminUsage: "አጠቃቀም: /approve &lt;id&gt; ወይም /reject &lt;id&gt; [ምክንያት]",
   kindLabels: { deposit: "ገንዘብ ማስገባት", withdrawal: "ገንዘብ ማውጣት" },
@@ -426,7 +445,7 @@ const am: BotMessages = {
       "",
       `/approve ${shortId} ወይም /reject ${shortId} [ምክንያት]`,
     ].join("\n"),
-  notifyDepositApproved: (amount) => `✅ የ${amount.toLocaleString("en-US")} ብር በቴሌብር ማስገቢያዎ ተረጋግጧል። ወደ ቦርሳዎ ተጨምሯል።`,
+  notifyDepositApproved: (amount) => `✅ የ${amount.toLocaleString("en-US")} ብር በቴሌብር ማስገቢያዎ ተረጋግጧል። ወደ መጫወቻ ቦርሳዎ ተጨምሯል።`,
   notifyDepositRejected: (reason) => `❌ የማስገቢያ ጥያቄዎ ተቀባይነት አላገኘም።${reason ? `\nምክንያት: ${reason}` : ""}`,
   notifyWithdrawApproved: (amount) => `✅ የ${amount.toLocaleString("en-US")} ብር ማውጣት ጥያቄዎ ተፈቅዷል።`,
   notifyWithdrawRejected: (reason) => `❌ የማውጣት ጥያቄዎ ተቀባይነት አላገኘም።${reason ? `\nምክንያት: ${reason}` : ""}`,

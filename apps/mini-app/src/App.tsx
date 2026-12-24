@@ -21,6 +21,8 @@ interface Session {
   token: string;
   profile: ProfileInfo;
   balance: number;
+  playBalance: number;
+  mainBalance: number;
 }
 
 function profileFromUser(user: MeResponse["user"], demo = false): ProfileInfo {
@@ -196,7 +198,13 @@ export default function App() {
         res = await api.loginDev(devId, nameParam);
       }
       if (bootId !== bootIdRef.current) return;
-      setSession({ token: res.token, profile: profileFromUser(res.user), balance: res.balance });
+      setSession({
+        token: res.token,
+        profile: profileFromUser(res.user),
+        balance: res.balance,
+        playBalance: res.playBalance ?? 0,
+        mainBalance: res.mainBalance ?? res.balance,
+      });
       setPhase("ready");
     } catch (err) {
       if (bootId !== bootIdRef.current) return;
@@ -262,6 +270,8 @@ export default function App() {
         <GameProvider
           profile={session.profile}
           balance={session.balance}
+          playBalance={session.playBalance}
+          mainBalance={session.mainBalance}
           service={live.service}
           account={live.account}
         >

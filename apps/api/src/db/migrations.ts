@@ -219,11 +219,25 @@ ALTER TABLE bingo_entries DROP CONSTRAINT IF EXISTS bingo_entries_pkey;
 ALTER TABLE bingo_entries ADD PRIMARY KEY (round_id, user_id, cartela);
 `;
 
+const PLAY_AND_MAIN_WALLETS_SQL = `
+-- Two-wallet model: existing "balance" becomes the withdrawable Main Wallet
+-- (winnings + balances that existed before this migration), while play_balance
+-- is the Play Wallet (deposits, welcome bonus, referral bonuses) used first for
+-- game entries and never withdrawable.
+ALTER TABLE wallets ADD COLUMN IF NOT EXISTS play_balance INTEGER NOT NULL DEFAULT 0 CHECK (play_balance >= 0);
+
+-- Each ledger entry records which wallet bucket it moved. Historical rows were
+-- part of the single pre-split balance, which is now the Main Wallet.
+ALTER TABLE ledger_entries ADD COLUMN IF NOT EXISTS wallet_kind TEXT NOT NULL DEFAULT 'main' CHECK (wallet_kind IN ('main', 'play'));
+CREATE INDEX IF NOT EXISTS ledger_wallet_kind_created_idx ON ledger_entries (wallet_id, wallet_kind, created_at DESC);
+`;
+
 export const migrations: Migration[] = [
   { id: "001_init", sql: INIT_SQL },
   { id: "002_phone_and_payments", sql: PAYMENTS_SQL },
   { id: "003_bingo433", sql: BINGO433_SQL },
   { id: "004_bingo433_rules", sql: BINGO433_RULES_SQL },
+  { id: "005_play_and_main_wallets", sql: PLAY_AND_MAIN_WALLETS_SQL },
 ];
 
 export async function migrate(db: Db): Promise<void> {

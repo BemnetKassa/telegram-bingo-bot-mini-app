@@ -13,7 +13,7 @@ import type { Db } from "../db/types";
 import { errorPayload } from "../errors";
 import { isBingoStake, type BingoEngine } from "../game/bingoEngine";
 import { getUserById } from "../services/users";
-import { getBalance } from "../services/wallet";
+import { getWallet } from "../services/wallet";
 
 type Ack<T> = (result: T) => void;
 
@@ -55,8 +55,12 @@ export function attachBingo(
 
   const sendWallet = async (socket: Socket, userId: string): Promise<void> => {
     try {
-      const balance = await getBalance(db, userId);
-      const event: BingoWalletEvent = { balance };
+      const wallet = await getWallet(db, userId);
+      const event: BingoWalletEvent = {
+        balance: wallet.balance,
+        playBalance: wallet.playBalance,
+        mainBalance: wallet.mainBalance,
+      };
       socket.emit("bingo:wallet", event);
     } catch (err) {
       console.error("[bingo-socket] balance lookup failed", userId, err);
@@ -217,8 +221,12 @@ export function attachBingo(
         socket.emit("bingo:state", event);
       }
     },
-    walletUpdated(userId, balance) {
-      const event: BingoWalletEvent = { balance };
+    walletUpdated(userId, wallet) {
+      const event: BingoWalletEvent = {
+        balance: wallet.balance,
+        playBalance: wallet.playBalance,
+        mainBalance: wallet.mainBalance,
+      };
       nsp.to(userChannel(userId)).emit("bingo:wallet", event);
     },
     notifyUser(userId, code, message) {

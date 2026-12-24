@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
-import type { BingoHistoryEntry, LedgerEntryView, PublicConfig } from "@bingo/shared";
+import type { BingoHistoryEntry, LedgerEntryView, PublicConfig, WalletBalances } from "@bingo/shared";
 import { createDefaultGameService, type GameService, type RoundState, type Stake } from "../services/gameService";
 import { ApiError, type AccountApi, type PaymentRequestView } from "../lib/api";
 import { announceBall, announceBingo, primeAudio, stopAnnouncements } from "../utils/announcer";
@@ -44,8 +44,12 @@ export interface GameStoreState {
   tab: TabKey;
   view: GameView;
   round: RoundState;
-  /** Authoritative wallet balance from the backend (used for every stake). */
+  /** Authoritative total wallet balance from the backend (playBalance + mainBalance). */
   balance: number;
+  /** Play Wallet: deposits, welcome bonus and referral bonuses. Used first for entries. */
+  playBalance: number;
+  /** Main Wallet: winnings + pre-split balances. Withdrawable when requirements are met. */
+  mainBalance: number;
   stake: Stake;
   /** Cartelas selected (or reserved) in the current registration window, up to 2. */
   selectedCartelas: number[];
@@ -107,10 +111,30 @@ function sameCartelas(a: readonly number[], b: readonly number[]): boolean {
 
 export interface GameStoreOptions {
   profile: ProfileInfo;
-  /** Starting balance from the login response (kept live by wallet pushes/API). */
+  /** Starting total balance from the login response (kept live by wallet pushes/API). */
   balance: number;
+  /** Starting Play Wallet balance; defaults to 0 for older callers that only pass `balance`. */
+  playBalance?: number;
+  /** Starting Main Wallet balance; defaults to the rest of `balance`. */
+  mainBalance?: number;
   service?: GameService;
   account?: AccountApi | null;
+}
+
+function normalizeWallet(wallet: Partial<WalletBalances> & { balance: number }): WalletBalances {
+  const total = Math.max(0, Math.round(Number.isFinite(wallet.balance) ? wallet.balance : 0));
+  const rawPlay = wallet.playBalance;
+  const rawMain = wallet.mainBalance;
+  let playBalance =
+    typeof rawPlay === "number" && Number.isFinite(rawPlay) ? Math.max(0, Math.round(rawPlay)) : 0;
+  let mainBalance =
+    typeof rawMain === "number" && Number.isFinite(rawMain)
+      ? Math.max(0, Math.round(rawMain))
+      : Math.max(0, total - playBalance);
+  // Never let the two buckets exceed the backend's authoritative total.
+  playBalance = Math.min(playBalance, total);
+  mainBalance = Math.min(mainBalance, Math.max(0, total - playBalance));
+  return { balance: playBalance + mainBalance, playBalance, mainBalance };
 }
 
 export class GameStore {
@@ -162,12 +186,19 @@ export class GameStore {
       }
     }
 
+    const startingWallet = normalizeWallet({
+      balance: opts.balance,
+      playBalance: opts.playBalance,
+      mainBalance: opts.mainBalance,
+    });
     this.state = {
       profile: opts.profile,
       tab: "game",
       view,
       round,
-      balance: Math.max(0, Math.round(Number.isFinite(opts.balance) ? opts.balance : 0)),
+      balance: startingWallet.balance,
+      playBalance: startingWallet.playBalance,
+      mainBalance: startingWallet.mainBalance,
       stake: round.stake,
       selectedCartelas,
       activeCartela,
@@ -188,9 +219,9 @@ export class GameStore {
     };
 
     this.unsubscribeState = this.service.subscribe((next) => this.onRound(next));
-    this.unsubscribeWallet = this.service.subscribeWallet((balance) => {
-      if (this.disposed || !Number.isFinite(balance) || balance < 0) return;
-      this.set({ balance: Math.round(balance) });
+    this.unsubscribeWallet = this.service.subscribeWallet((wallet) => {
+      if (this.disposed || !Number.isFinite(wallet.balance) || wallet.balance < 0) return;
+      this.set(normalizeWallet(wallet));
     });
     this.unsubscribeNotices = this.service.subscribeNotices((notice) => {
       if (this.disposed) return;
@@ -767,7 +798,7 @@ export class GameStore {
 
     const patch: Partial<GameStoreState> = { walletLoading: false };
     const errors: unknown[] = [];
-    if (meRes.status === "fulfilled") patch.balance = Math.max(0, Math.round(meRes.value.balance));
+    if (meRes.status === "fulfilled") Object.assign(patch, normalizeWallet(meRes.value));
     else errors.push(meRes.reason);
     if (ledgerRes.status === "fulfilled") patch.ledger = ledgerRes.value;
     else errors.push(ledgerRes.reason);
@@ -833,6 +864,8 @@ const GameContext = createContext<GameStore | null>(null);
 export function GameProvider(props: {
   profile: ProfileInfo;
   balance: number;
+  playBalance?: number;
+  mainBalance?: number;
   service?: GameService;
   account?: AccountApi | null;
   children: ReactNode;
@@ -842,6 +875,8 @@ export function GameProvider(props: {
     storeRef.current = new GameStore({
       profile: props.profile,
       balance: props.balance,
+      playBalance: props.playBalance,
+      mainBalance: props.mainBalance,
       service: props.service,
       account: props.account,
     });

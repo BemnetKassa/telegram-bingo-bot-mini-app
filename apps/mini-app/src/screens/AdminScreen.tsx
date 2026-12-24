@@ -88,6 +88,7 @@ export function AdminScreen({ api }: { api: AdminApi }) {
   const [adjustTarget, setAdjustTarget] = useState("");
   const [adjustAmount, setAdjustAmount] = useState("");
   const [adjustReason, setAdjustReason] = useState("");
+  const [adjustWallet, setAdjustWallet] = useState<"main" | "play">("main");
   const [adjusting, setAdjusting] = useState(false);
 
   const [audit, setAudit] = useState<AdminAuditRow[]>([]);
@@ -202,14 +203,16 @@ export function AdminScreen({ api }: { api: AdminApi }) {
         amount,
         reason,
         idempotencyKey: newIdempotencyKey(),
+        walletKind: adjustWallet,
       });
       haptic("success");
       store.showToast(
-        `Balance updated for ID ${targetTelegramId}: ${formatNumber(res.balance)} ETB.`,
+        `Balance updated for ID ${targetTelegramId}: ${formatNumber(res.balance)} ETB total (Play ${formatNumber(res.playBalance ?? 0)} · Main ${formatNumber(res.mainBalance ?? res.balance)}).`,
         "success",
       );
       setAdjustAmount("");
       setAdjustReason("");
+      setAdjustWallet("main");
       void store.refreshWallet({ silent: true });
       void loadAudit();
     } catch (err) {
@@ -410,6 +413,31 @@ export function AdminScreen({ api }: { api: AdminApi }) {
             placeholder="Player Telegram ID (numbers)"
             className={INPUT_CLASS}
           />
+          <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-white/[0.04] p-1">
+            {(
+              [
+                { key: "main", label: "Main Wallet (withdrawable)" },
+                { key: "play", label: "Play Wallet" },
+              ] as const
+            ).map((option) => {
+              const active = adjustWallet === option.key;
+              return (
+                <button
+                  key={option.key}
+                  type="button"
+                  onClick={() => {
+                    haptic("select");
+                    setAdjustWallet(option.key);
+                  }}
+                  className={`rounded-xl py-2 text-[10px] font-extrabold transition active:scale-95 ${
+                    active ? "bg-gradient-to-r from-amber-300 to-orange-400 text-[#2a1600]" : "text-white/50"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
           <input
             value={adjustAmount}
             onChange={(event) => setAdjustAmount(event.target.value.replace(/[^\d-]/g, ""))}

@@ -55,7 +55,7 @@ export function CartelaScreen() {
 
       {/* Info strip */}
       <div className="mt-3 grid grid-cols-4 gap-1.5">
-        <InfoCard label="Balance (ETB)" value={formatNumber(state.balance)} valueClassName="text-[12px]" />
+        <InfoCard label="Total (Play + Main)" value={formatNumber(state.balance)} valueClassName="text-[12px]" />
         <InfoCard
           label="Selected"
           value={`${selected.length}/${MAX_CARTELAS_PER_PLAYER}`}

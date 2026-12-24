@@ -6,6 +6,7 @@ import type {
   BingoRoundState,
   BingoStateEvent,
   BingoWalletEvent,
+  WalletBalances,
 } from "@bingo/shared";
 import { API_URL } from "../lib/api";
 import type {
@@ -132,7 +133,7 @@ export class SocketGameService implements GameService {
   private readonly socket: BingoSocketLike;
   private readonly now: () => number;
   private readonly stateListeners = new Set<(state: RoundState) => void>();
-  private readonly walletListeners = new Set<(balance: number) => void>();
+  private readonly walletListeners = new Set<(wallet: WalletBalances) => void>();
   private readonly noticeListeners = new Set<(notice: ServiceNotice) => void>();
   private readonly cache = new Map<Stake, RoundState>();
   private readonly pendingClaims = new Map<number, PendingClaim>();
@@ -172,7 +173,7 @@ export class SocketGameService implements GameService {
     };
   }
 
-  subscribeWallet(listener: (balance: number) => void): () => void {
+  subscribeWallet(listener: (wallet: WalletBalances) => void): () => void {
     this.walletListeners.add(listener);
     return () => {
       this.walletListeners.delete(listener);
@@ -304,9 +305,31 @@ export class SocketGameService implements GameService {
 
   private readonly handleWallet = (event: BingoWalletEvent | number | undefined): void => {
     if (this.disposed) return;
-    const balance = typeof event === "number" ? event : event?.balance;
-    if (typeof balance !== "number" || !Number.isFinite(balance) || balance < 0) return;
-    for (const listener of [...this.walletListeners]) listener(balance);
+    const wallet =
+      typeof event === "number"
+        ? { balance: event, playBalance: 0, mainBalance: event }
+        : event && typeof event === "object"
+          ? {
+              balance: event.balance,
+              playBalance: event.playBalance ?? 0,
+              mainBalance:
+                typeof event.mainBalance === "number"
+                  ? event.mainBalance
+                  : Math.max(0, (event.balance ?? 0) - (event.playBalance ?? 0)),
+            }
+          : null;
+    if (
+      !wallet ||
+      !Number.isFinite(wallet.balance) ||
+      wallet.balance < 0 ||
+      !Number.isFinite(wallet.playBalance) ||
+      wallet.playBalance < 0 ||
+      !Number.isFinite(wallet.mainBalance) ||
+      wallet.mainBalance < 0
+    ) {
+      return;
+    }
+    for (const listener of [...this.walletListeners]) listener(wallet);
   };
 
   private readonly handleNotice = (notice: BingoNotice | undefined): void => {

@@ -132,7 +132,9 @@ function formatDay(iso: string): string {
 }
 
 export function formatWallet(m: BotMessages, profile: BotProfile): string {
-  const lines: string[] = [m.walletTitle, "", m.balanceLabel(profile.balance ?? 0), ""];
+  const playBalance = profile.playBalance ?? 0;
+  const mainBalance = profile.mainBalance ?? 0;
+  const lines: string[] = [m.walletTitle, "", m.balanceLabel(playBalance, mainBalance), ""];
   if (profile.phone) lines.push(m.phoneLine(profile.phone));
   lines.push(m.gamesLine(profile.gamesPlayed ?? 0, profile.minGamesForWithdraw ?? 10));
   lines.push("", m.recentLabel);
@@ -435,7 +437,8 @@ export function createBot(config: BotConfig): Telegraf {
       await ctx.reply(m.withdrawLocked(played, min), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
       return;
     }
-    if ((profile.balance ?? 0) <= 0) {
+    // Only the Main Wallet (winnings) can be withdrawn; Play Wallet credit is for game entries.
+    if ((profile.mainBalance ?? 0) <= 0) {
       await ctx.reply(m.withdrawNotEnough, { parse_mode: "HTML", ...backToMenuKeyboard(m) });
       return;
     }
@@ -462,7 +465,7 @@ export function createBot(config: BotConfig): Telegraf {
       await ctx.reply(m.withdrawLocked(played, min), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
       return;
     }
-    if ((profile.balance ?? 0) <= 0) {
+    if ((profile.mainBalance ?? 0) <= 0) {
       await ctx.reply(m.withdrawNotEnough, { parse_mode: "HTML", ...backToMenuKeyboard(m) });
       return;
     }
@@ -702,7 +705,10 @@ export function createBot(config: BotConfig): Telegraf {
     try {
       const res = await adminApprove(config, from.id, arg);
       const kindLabel = m.kindLabels[res.request.kind];
-      await ctx.reply(m.adminApproved(kindLabel, res.request.amount, res.firstName, res.balance), { parse_mode: "HTML" });
+      await ctx.reply(
+        m.adminApproved(kindLabel, res.request.amount, res.firstName, res.balance, res.playBalance ?? 0, res.mainBalance ?? 0),
+        { parse_mode: "HTML" },
+      );
       const um = messages[res.language ?? "en"];
       const notification =
         res.request.kind === "deposit" ? um.notifyDepositApproved(res.request.amount) : um.notifyWithdrawApproved(res.request.amount);
@@ -871,7 +877,8 @@ export function createBot(config: BotConfig): Telegraf {
             await ctx.reply(m.withdrawLocked(played, min), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
             return;
           }
-          const amount = Math.floor(profile.balance ?? 0);
+          // Withdrawals are paid from the Main Wallet only.
+          const amount = Math.floor(profile.mainBalance ?? 0);
           if (amount <= 0) {
             pending.delete(from.id);
             await ctx.reply(m.withdrawNotEnough, { parse_mode: "HTML", ...backToMenuKeyboard(m) });

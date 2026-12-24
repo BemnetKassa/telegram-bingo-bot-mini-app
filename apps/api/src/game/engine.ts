@@ -17,11 +17,16 @@ import {
   type QueueState,
   type RoomSummary,
   type RoomPhase,
+  type WalletBalances,
 } from "@bingo/shared";
 import type { AppConfig } from "../config";
 import type { Db } from "../db/types";
 import { AppError, errorPayload } from "../errors";
-import { moveCoins } from "../services/wallet";
+import { creditRefund, debitBuyIn, moveCoins } from "../services/wallet";
+
+function walletEvent(wallet: WalletBalances): WalletBalances {
+  return { balance: wallet.balance, playBalance: wallet.playBalance, mainBalance: wallet.mainBalance };
+}
 
 export interface EngineHooks {
   emitRoom(roomId: string, event: string, payload: unknown): void;
@@ -164,9 +169,8 @@ export class GameEngine {
       );
       for (const p of players.rows) {
         if (!p.user_id || Number(p.paid_amount) <= 0) continue;
-        await moveCoins(this.db, {
+        await creditRefund(this.db, {
           userId: p.user_id,
-          type: "refund",
           amount: Number(p.paid_amount),
           idempotencyKey: `refund:${game.id}:${p.player_key}`,
           gameId: game.id,
@@ -227,19 +231,19 @@ export class GameEngine {
     const ballOrder = deriveBallOrder(seed);
     const startedAt = Date.now();
     const players = new Map<string, PlayerRt>();
-    const walletUpdates: { userId: string; balance: number }[] = [];
+    const walletUpdates: { userId: string; wallet: WalletBalances }[] = [];
 
     for (const entry of entries) {
       const paid = entry.cardCount * room.card_price;
       try {
-        const move = await moveCoins(this.db, {
+        // Entry fees are taken from the Play Wallet first, then the Main Wallet.
+        const move = await debitBuyIn(this.db, {
           userId: entry.userId,
-          type: "buy_in",
-          amount: -paid,
+          amount: paid,
           idempotencyKey: `buyin:${gameId}:${entry.userId}`,
           gameId,
         });
-        walletUpdates.push({ userId: entry.userId, balance: move.balance });
+        walletUpdates.push({ userId: entry.userId, wallet: move });
       } catch (err) {
         this.hooks.emitUser(entry.userId, "error:message", errorPayload(err));
         continue;
@@ -325,7 +329,7 @@ export class GameEngine {
     rt.active = active;
     rt.phase = "calling";
 
-    for (const u of walletUpdates) this.hooks.emitUser(u.userId, "wallet:update", { balance: u.balance });
+    for (const u of walletUpdates) this.hooks.emitUser(u.userId, "wallet:update", walletEvent(u.wallet));
     this.hooks.emitRoom(room.id, "game:started", { roomId: room.id, gameId });
     this.sendSnapshots(rt);
     this.broadcastRoom(rt);
@@ -517,7 +521,7 @@ export class GameEngine {
       payoutsByKey.set(entry.userId, (payoutsByKey.get(entry.userId) ?? 0) + entry.amount);
     }
 
-    const walletUpdates: { userId: string; balance: number }[] = [];
+    const walletUpdates: { userId: string; wallet: WalletBalances }[] = [];
     try {
       await this.db.transaction(async (tx) => {
         const now = new Date();
@@ -531,35 +535,37 @@ export class GameEngine {
           if (!p) continue;
           await tx.query("UPDATE game_players SET payout = $1 WHERE game_id = $2 AND player_key = $3", [entry.amount, active.id, p.key]);
           if (p.userId) {
+            // Winnings always go to the withdrawable Main Wallet.
             const move = await moveCoins(tx, {
               userId: p.userId,
               type: entry.type,
               amount: entry.amount,
               idempotencyKey: `payout:${active.id}:${p.key}:${entry.type}`,
+              walletKind: "main",
               gameId: active.id,
               metadata: { playerKey: p.key },
             });
-            walletUpdates.push({ userId: p.userId, balance: move.balance });
+            walletUpdates.push({ userId: p.userId, wallet: move });
           }
         }
 
         if (payout.payouts.length === 0) {
-          // Nobody won: refund every human buy-in.
+          // Nobody won: refund every human buy-in back to its original wallets.
           for (const p of active.players.values()) {
             if (!p.userId || p.paid <= 0) continue;
-            const move = await moveCoins(tx, {
+            const move = await creditRefund(tx, {
               userId: p.userId,
-              type: "refund",
               amount: p.paid,
               idempotencyKey: `refund:${active.id}:${p.key}`,
               gameId: active.id,
               metadata: { reason: "no_winner" },
             });
-            walletUpdates.push({ userId: p.userId, balance: move.balance });
+            walletUpdates.push({ userId: p.userId, wallet: move });
           }
         }
 
         // Referral reward: a referee's first finished paid round qualifies the referrer once.
+        // Referral credit is Play Wallet bonus (usable for games, not withdrawable).
         for (const p of active.players.values()) {
           if (!p.userId) continue;
           const ref = await tx.query<{ id: string; referrer_id: string }>(
@@ -573,10 +579,11 @@ export class GameEngine {
               type: "referral_bonus",
               amount: this.config.referralBonus,
               idempotencyKey: `referral:${r.id}`,
+              walletKind: "play",
               metadata: { refereeId: p.userId },
             });
             await tx.query("UPDATE referrals SET status = 'rewarded', rewarded_ledger_id = $1 WHERE id = $2", [move.entryId, r.id]);
-            walletUpdates.push({ userId: r.referrer_id, balance: move.balance });
+            walletUpdates.push({ userId: r.referrer_id, wallet: move });
           }
         }
       });
@@ -607,7 +614,7 @@ export class GameEngine {
       const result: GameResult = { ...baseResult, myPayout: payoutsByKey.get(userId) ?? 0 };
       this.hooks.emitUser(userId, "game:finished", result);
     }
-    for (const u of walletUpdates) this.hooks.emitUser(u.userId, "wallet:update", { balance: u.balance });
+    for (const u of walletUpdates) this.hooks.emitUser(u.userId, "wallet:update", walletEvent(u.wallet));
 
     rt.active = null;
     rt.phase = "waiting";
@@ -631,9 +638,13 @@ export class GameEngine {
     if (!existing && rt.queue.size >= rt.room.max_players) throw new AppError("ROOM_FULL", "Room is full", 409);
 
     const cost = cardCount * rt.room.card_price;
-    const wallet = await this.db.query<{ balance: number }>("SELECT balance FROM wallets WHERE user_id = $1", [userId]);
+    const wallet = await this.db.query<{ balance: number; play_balance: number }>(
+      "SELECT balance, play_balance FROM wallets WHERE user_id = $1",
+      [userId],
+    );
     if (wallet.rows.length === 0) throw new AppError("WALLET_NOT_FOUND", "Wallet not found", 404);
-    if (Number(wallet.rows[0].balance) < cost) {
+    const total = Number(wallet.rows[0].balance) + Number(wallet.rows[0].play_balance ?? 0);
+    if (total < cost) {
       throw new AppError("INSUFFICIENT_FUNDS", `You need ${cost} coins to buy ${cardCount} card(s)`);
     }
 
