@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { ADMIN_TELEGRAM_ID, createTestApp, TEST_BOT_TOKEN } from "./helpers";
+import { ADMIN_TELEGRAM_ID, createTestApp, login, TEST_BOT_TOKEN } from "./helpers";
 import type { AppInstance } from "../src/app";
 
 const botHeader = { "x-bot-token": TEST_BOT_TOKEN };
@@ -78,6 +78,55 @@ describe("phone registration, deposits and withdrawals", () => {
       gamesPlayed: 0,
       minGamesForWithdraw: 10,
     });
+    const session = await login(instance, 810001);
+    expect(session.user.phone).toBe("+251912345678");
+  });
+
+  it("lets a new Mini App player register a phone number on first login", async () => {
+    const session = await login(instance, 810010, { firstName: "MiniPlayer" });
+    expect(session.user.phone).toBeNull();
+
+    const unauthenticated = await request(instance.app)
+      .post("/api/me/phone")
+      .send({ phone: "0966666666" });
+    expect(unauthenticated.status).toBe(401);
+
+    const invalid = await request(instance.app)
+      .post("/api/me/phone")
+      .set("Authorization", `Bearer ${session.token}`)
+      .send({ phone: "12345" });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error.code).toBe("VALIDATION");
+
+    const ok = await request(instance.app)
+      .post("/api/me/phone")
+      .set("Authorization", `Bearer ${session.token}`)
+      .send({ phone: "0966 666 666" });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ ok: true, phone: "+251966666666" });
+
+    const me = await request(instance.app)
+      .get("/api/me")
+      .set("Authorization", `Bearer ${session.token}`);
+    expect(me.body.user.phone).toBe("+251966666666");
+
+    const relogin = await login(instance, 810010);
+    expect(relogin.user.phone).toBe("+251966666666");
+
+    const again = await request(instance.app)
+      .post("/api/me/phone")
+      .set("Authorization", `Bearer ${session.token}`)
+      .send({ phone: "0966666666" });
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe("ALREADY_REGISTERED");
+
+    const other = await login(instance, 810011);
+    const taken = await request(instance.app)
+      .post("/api/me/phone")
+      .set("Authorization", `Bearer ${other.token}`)
+      .send({ phone: "0966666666" });
+    expect(taken.status).toBe(409);
+    expect(taken.body.error.code).toBe("PHONE_TAKEN");
   });
 
   it("requires phone registration before a deposit request", async () => {

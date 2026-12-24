@@ -11,6 +11,41 @@ export function normalizeEthiopianPhone(raw: string): string | null {
   return match ? `+251${match[1]}` : null;
 }
 
+/**
+ * Attach an Ethiopian phone number to an existing player account. Used by both
+ * the Telegram bot registration flow and the Mini App first-time onboarding.
+ */
+export async function registerUserPhone(db: Db, userId: string, rawPhone: string): Promise<string> {
+  const phone = normalizeEthiopianPhone(rawPhone);
+  if (!phone) throw new AppError("VALIDATION", "Enter a valid Ethiopian phone number like 09xxxxxxxx");
+  const user = await db.query<{ id: string; phone: string | null }>(
+    "SELECT id, phone FROM users WHERE id = $1",
+    [userId],
+  );
+  if (user.rows.length === 0) throw new AppError("USER_NOT_FOUND", "Player not found", 404);
+  if (user.rows[0].phone) {
+    throw new AppError("ALREADY_REGISTERED", "This account already has a phone number", 409);
+  }
+  const taken = await db.query<{ id: string }>("SELECT id FROM users WHERE phone = $1", [phone]);
+  if (taken.rows.length > 0) {
+    throw new AppError("PHONE_TAKEN", "This phone number is already registered", 409);
+  }
+  try {
+    await db.query("UPDATE users SET phone = $1, registered_at = $2 WHERE id = $3", [
+      phone,
+      new Date(),
+      userId,
+    ]);
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code;
+    if (code === "23505") {
+      throw new AppError("PHONE_TAKEN", "This phone number is already registered", 409);
+    }
+    throw err;
+  }
+  return phone;
+}
+
 export interface UserPaymentInfo {
   id: string;
   telegramId: number;

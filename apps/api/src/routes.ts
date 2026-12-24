@@ -23,6 +23,7 @@ import {
   getPaymentRequest,
   listPaymentRequests,
   normalizeEthiopianPhone,
+  registerUserPhone,
   rejectPaymentRequest,
 } from "./services/payments";
 
@@ -164,8 +165,8 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
     const session = getSessionUser(res);
     const user = await db.query<{
       id: string; telegram_id: string | number; username: string | null; first_name: string; last_name: string | null;
-      language: string; role: string; referral_code: string; is_banned: boolean;
-    }>("SELECT id, telegram_id, username, first_name, last_name, language, role, referral_code, is_banned FROM users WHERE id = $1", [session.id]);
+      language: string; role: string; referral_code: string; is_banned: boolean; phone: string | null;
+    }>("SELECT id, telegram_id, username, first_name, last_name, language, role, referral_code, is_banned, phone FROM users WHERE id = $1", [session.id]);
     if (user.rows.length === 0) throw new AppError("UNAUTHORIZED", "Account no longer exists", 401);
     const u = user.rows[0];
     if (u.is_banned) throw new AppError("BANNED", "This account is banned", 403);
@@ -181,9 +182,19 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
         language: u.language,
         role: u.role,
         referralCode: u.referral_code,
+        phone: u.phone,
       },
       balance,
     });
+  });
+
+  // First-time Mini App onboarding: attach the player's own Ethiopian phone
+  // number to their authenticated account (bot registration remains supported).
+  router.post("/me/phone", requireAuth, actionLimiter, async (req, res) => {
+    const body = parse(z.object({ phone: z.string().trim().min(7).max(20) }), req.body);
+    const session = getSessionUser(res);
+    const phone = await registerUserPhone(db, session.id, body.phone);
+    res.json({ ok: true, phone });
   });
 
   router.get("/wallet/ledger", requireAuth, actionLimiter, async (req, res) => {
@@ -331,13 +342,10 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
     );
     const phone = normalizeEthiopianPhone(body.phone);
     if (!phone) throw new AppError("VALIDATION", "Enter a valid Ethiopian phone number like 09xxxxxxxx");
-    const user = await db.query<{ id: string; phone: string | null }>("SELECT id, phone FROM users WHERE telegram_id = $1", [body.telegramId]);
+    const user = await db.query<{ id: string }>("SELECT id FROM users WHERE telegram_id = $1", [body.telegramId]);
     if (user.rows.length === 0) throw new AppError("USER_NOT_FOUND", "Open the bot with /start first", 404);
-    if (user.rows[0].phone) throw new AppError("ALREADY_REGISTERED", "This account already has a phone number", 409);
-    const taken = await db.query<{ id: string }>("SELECT id FROM users WHERE phone = $1", [phone]);
-    if (taken.rows.length > 0) throw new AppError("PHONE_TAKEN", "This phone number is already registered", 409);
-    await db.query("UPDATE users SET phone = $1, registered_at = $2 WHERE id = $3", [phone, new Date(), user.rows[0].id]);
-    res.json({ ok: true, phone });
+    const registered = await registerUserPhone(db, user.rows[0].id, phone);
+    res.json({ ok: true, phone: registered });
   });
 
   const paymentRequestSchema = z

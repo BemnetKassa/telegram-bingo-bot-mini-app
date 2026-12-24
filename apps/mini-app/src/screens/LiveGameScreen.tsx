@@ -181,7 +181,8 @@ function WinnerModal() {
 
 export function LiveGameScreen() {
   const { state, store } = useGame();
-  const { round, card, marked, automatic, muted, refreshing, activeCartela } = state;
+  const { round, card, marked, automatic, muted, announcementLanguage, refreshing, activeCartela } =
+    state;
   const owned = round.playerCartelas;
 
   const called = round.called;
@@ -282,15 +283,31 @@ export function LiveGameScreen() {
                 ))
               )}
             </div>
-            <button
-              type="button"
-              onClick={store.toggleMute}
-              aria-label={muted ? "Unmute ball announcements" : "Mute ball announcements"}
-              aria-pressed={muted}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-white/75 ring-1 ring-white/10 transition active:scale-90"
-            >
-              {muted ? <IconVolumeOff width={14} height={14} /> : <IconVolume width={14} height={14} />}
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={store.toggleAnnouncementLanguage}
+                aria-label={
+                  announcementLanguage === "am"
+                    ? "Switch ball calls to English"
+                    : "Switch ball calls to Amharic"
+                }
+                title={announcementLanguage === "am" ? "Ball calls: Amharic" : "Ball calls: English"}
+                lang={announcementLanguage}
+                className="flex h-7 min-w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.07] px-1.5 text-[9px] font-black tracking-tight text-amber-200 ring-1 ring-white/10 transition active:scale-90"
+              >
+                {announcementLanguage === "am" ? "አማ" : "EN"}
+              </button>
+              <button
+                type="button"
+                onClick={store.toggleMute}
+                aria-label={muted ? "Unmute ball announcements" : "Mute ball announcements"}
+                aria-pressed={muted}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/[0.07] text-white/75 ring-1 ring-white/10 transition active:scale-90"
+              >
+                {muted ? <IconVolumeOff width={14} height={14} /> : <IconVolume width={14} height={14} />}
+              </button>
+            </div>
           </div>
 
           {/* Active call ball */}

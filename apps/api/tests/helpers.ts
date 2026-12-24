@@ -51,6 +51,7 @@ export interface LoginBody {
     language: string;
     role: string;
     referralCode: string;
+    phone: string | null;
   };
   balance: number;
 }

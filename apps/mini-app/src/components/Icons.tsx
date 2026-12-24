@@ -188,6 +188,24 @@ export function IconEye(props: IconProps) {
   );
 }
 
+export function IconPhone(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6.6 3.5h2.7l1.3 4-1.9 1.4a13.6 13.6 0 0 0 6.4 6.4l1.4-1.9 4 1.3v2.7a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.6 5.7a2 2 0 0 1 2-2.2Z" />
+    </Svg>
+  );
+}
+
+export function IconLanguage(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18" />
+      <path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z" />
+    </Svg>
+  );
+}
+
 export function IconSparkles(props: IconProps) {
   return (
     <Svg {...props}>

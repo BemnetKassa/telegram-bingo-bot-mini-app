@@ -159,6 +159,8 @@ export const api = {
   loginDev: (id: number, firstName: string) =>
     request<LoginResponse>("/api/auth/dev", { method: "POST", body: { id, firstName } }),
   me: (token: string) => request<MeResponse>("/api/me", { token }),
+  registerPhone: (token: string, phone: string) =>
+    request<{ ok: boolean; phone: string }>("/api/me/phone", { method: "POST", token, body: { phone } }),
   ledger: (token: string) => request<{ entries: LedgerEntryView[] }>("/api/wallet/ledger?limit=50", { token }),
   dailyBonus: (token: string) => request<{ balance: number; amount: number }>("/api/wallet/daily-bonus", { method: "POST", token }),
   payments: (token: string) => request<{ requests: PaymentRequestView[] }>("/api/wallet/payments?limit=10", { token }),

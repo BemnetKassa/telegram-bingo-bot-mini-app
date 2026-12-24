@@ -205,6 +205,7 @@ function makeAccount(overrides: Partial<AccountApi> = {}) {
         language: "en",
         role: "player",
         referralCode: "ABC123",
+        phone: null,
       },
       balance: serverBalance,
     })),
@@ -769,17 +770,24 @@ describe("GameStore with the full mock round", () => {
 
   it("remembers settings across sessions without persisting balances", () => {
     store = new GameStore({ profile: PROFILE, balance: 320, service: makeMockService() });
+    expect(store.getState().announcementLanguage).toBe("am");
     store.toggleMute();
     store.toggleAutomatic();
+    store.toggleAnnouncementLanguage();
     expect(store.getState().muted).toBe(true);
     expect(store.getState().automatic).toBe(false);
+    expect(store.getState().announcementLanguage).toBe("en");
     store.dispose();
     store = null;
 
     store = new GameStore({ profile: PROFILE, balance: 120, service: makeMockService() });
     expect(store.getState().muted).toBe(true);
     expect(store.getState().automatic).toBe(false);
+    expect(store.getState().announcementLanguage).toBe("en");
     expect(store.getState().balance).toBe(120);
+
+    store.setAnnouncementLanguage("am");
+    expect(store.getState().announcementLanguage).toBe("am");
   });
 });
 

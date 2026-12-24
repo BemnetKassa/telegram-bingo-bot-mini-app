@@ -17,6 +17,7 @@ export interface UserRow {
   is_banned: boolean;
   referral_code: string;
   referred_by: string | null;
+  phone: string | null;
 }
 
 export interface LoginParams {
@@ -37,6 +38,7 @@ export interface PublicUser {
   language: string;
   role: string;
   referralCode: string;
+  phone: string | null;
 }
 
 export interface LoginResult {
@@ -56,6 +58,7 @@ function toPublicUser(row: UserRow): PublicUser {
     language: row.language,
     role: row.role,
     referralCode: row.referral_code,
+    phone: row.phone ?? null,
   };
 }
 

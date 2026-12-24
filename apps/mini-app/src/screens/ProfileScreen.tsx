@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useGame } from "../store/gameStore";
 import { formatEtb } from "../utils/format";
 import { ToggleSwitch } from "../components/ToggleSwitch";
-import { IconSparkles, IconVolume, IconVolumeOff } from "../components/Icons";
+import { IconLanguage, IconSparkles, IconVolume, IconVolumeOff } from "../components/Icons";
 
 function MiniStat(props: { label: string; value: string; accent: string }) {
   const { label, value, accent } = props;
@@ -71,6 +71,11 @@ export function ProfileScreen() {
                 ID {profile.telegramId}
               </span>
             )}
+            {profile.phone && (
+              <span className="rounded-full bg-emerald-400/10 px-2 py-0.5 text-[9px] font-bold text-emerald-200 ring-1 ring-emerald-300/25">
+                {profile.phone}
+              </span>
+            )}
             {profile.demo && (
               <span className="rounded-full bg-amber-300/10 px-2 py-0.5 text-[9px] font-bold text-amber-200 ring-1 ring-amber-300/25">
                 Dev login
@@ -102,6 +107,36 @@ export function ProfileScreen() {
           subtitle="Chime and spoken ball calls"
           control={
             <ToggleSwitch checked={!state.muted} onChange={store.toggleMute} label="Sound and announcements" />
+          }
+        />
+        <div className="mx-3 h-px bg-white/[0.06]" />
+        <SettingRow
+          icon={<IconLanguage width={16} height={16} />}
+          title="Ball call language"
+          subtitle={state.announcementLanguage === "am" ? "Amharic voice (አማርኛ)" : "English voice"}
+          control={
+            <div
+              role="group"
+              aria-label="Ball call language"
+              className="flex shrink-0 items-center gap-0.5 rounded-full bg-white/[0.06] p-0.5 ring-1 ring-white/10"
+            >
+              {(["am", "en"] as const).map((lang) => {
+                const active = state.announcementLanguage === lang;
+                return (
+                  <button
+                    key={lang}
+                    type="button"
+                    onClick={() => store.setAnnouncementLanguage(lang)}
+                    aria-pressed={active}
+                    className={`rounded-full px-2 py-1 text-[9px] font-black transition active:scale-95 ${
+                      active ? "bg-amber-300 text-[#2a1600] shadow" : "text-white/55"
+                    }`}
+                  >
+                    {lang === "am" ? "አማርኛ" : "EN"}
+                  </button>
+                );
+              })}
+            </div>
           }
         />
       </section>

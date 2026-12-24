@@ -2,7 +2,13 @@ import { createContext, useContext, useEffect, useRef, useSyncExternalStore, typ
 import type { BingoHistoryEntry, LedgerEntryView, PublicConfig } from "@bingo/shared";
 import { createDefaultGameService, type GameService, type RoundState, type Stake } from "../services/gameService";
 import { ApiError, type AccountApi, type PaymentRequestView } from "../lib/api";
-import { announceBall, primeAudio, stopAnnouncements } from "../utils/announcer";
+import {
+  announceBall,
+  announceBingo,
+  primeAudio,
+  stopAnnouncements,
+  type AnnouncementLanguage,
+} from "../utils/announcer";
 import {
   applyCalledNumbers,
   createEmptyMarks,
@@ -27,6 +33,7 @@ export interface ProfileInfo {
   lastName?: string | null;
   username?: string | null;
   photoUrl?: string | null;
+  phone?: string | null;
   demo?: boolean;
   /** True when the backend reports the admin role for this player. */
   isAdmin?: boolean;
@@ -56,6 +63,8 @@ export interface GameStoreState {
   marked: Marks;
   automatic: boolean;
   muted: boolean;
+  /** Spoken ball-call language: Amharic clips (default) or English TTS. */
+  announcementLanguage: AnnouncementLanguage;
   /** Server-side round history for this player. */
   history: BingoHistoryEntry[];
   historyLoading: boolean;
@@ -93,11 +102,20 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
-function readSettings(): { automatic: boolean; muted: boolean } {
-  const raw = readJson<{ automatic?: boolean; muted?: boolean }>(KEY_SETTINGS, {});
+function readSettings(): {
+  automatic: boolean;
+  muted: boolean;
+  announcementLanguage: AnnouncementLanguage;
+} {
+  const raw = readJson<{
+    automatic?: boolean;
+    muted?: boolean;
+    announcementLanguage?: string;
+  }>(KEY_SETTINGS, {});
   return {
     automatic: typeof raw.automatic === "boolean" ? raw.automatic : true,
     muted: typeof raw.muted === "boolean" ? raw.muted : false,
+    announcementLanguage: raw.announcementLanguage === "en" ? "en" : "am",
   };
 }
 
@@ -175,6 +193,7 @@ export class GameStore {
       marked,
       automatic: settings.automatic,
       muted: settings.muted,
+      announcementLanguage: settings.announcementLanguage,
       history: [],
       historyLoading: Boolean(this.account),
       ledger: [],
@@ -223,7 +242,11 @@ export class GameStore {
   }
 
   private persistSettings(): void {
-    writeJson(KEY_SETTINGS, { automatic: this.state.automatic, muted: this.state.muted });
+    writeJson(KEY_SETTINGS, {
+      automatic: this.state.automatic,
+      muted: this.state.muted,
+      announcementLanguage: this.state.announcementLanguage,
+    });
   }
 
   // ------------------------------------------------------------ cartela cards
@@ -365,7 +388,9 @@ export class GameStore {
       }
       if (grew && owned.length > 0) {
         const latest = newCalls[newCalls.length - 1];
-        if (latest !== undefined) announceBall(latest, this.state.muted);
+        if (latest !== undefined) {
+          announceBall(latest, this.state.muted, this.state.announcementLanguage);
+        }
       }
 
       const activeCartela =
@@ -441,6 +466,11 @@ export class GameStore {
     if (next.phase === "live") this.maybeAutoClaim();
 
     if (next.phase === "finished" && prev.phase === "live") {
+      const winners = next.winners?.length ? next.winners : next.winner ? [next.winner] : [];
+      if (view === "live" && winners.length > 0) {
+        const youWon = winners.some((winner) => winner.kind === "you");
+        announceBingo(this.state.muted, this.state.announcementLanguage, youWon);
+      }
       void this.refreshWallet({ silent: true });
       void this.loadHistory();
     }
@@ -618,6 +648,20 @@ export class GameStore {
     else primeAudio();
     this.set({ muted });
     this.persistSettings();
+  };
+
+  setAnnouncementLanguage = (announcementLanguage: AnnouncementLanguage): void => {
+    if (announcementLanguage !== "am" && announcementLanguage !== "en") return;
+    if (this.state.announcementLanguage === announcementLanguage) return;
+    haptic("select");
+    stopAnnouncements();
+    primeAudio();
+    this.set({ announcementLanguage });
+    this.persistSettings();
+  };
+
+  toggleAnnouncementLanguage = (): void => {
+    this.setAnnouncementLanguage(this.state.announcementLanguage === "am" ? "en" : "am");
   };
 
   /** Manual daub: only called numbers can be marked when Automatic is off. */

@@ -125,6 +125,7 @@ export interface MeResponse {
     language: string;
     role: string;
     referralCode: string;
+    phone: string | null;
   };
   balance: number;
 }

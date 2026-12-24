@@ -11,6 +11,7 @@ import { HistoryScreen } from "./screens/HistoryScreen";
 import { WalletScreen } from "./screens/WalletScreen";
 import { ProfileScreen } from "./screens/ProfileScreen";
 import { AdminScreen } from "./screens/AdminScreen";
+import { PhoneRegistrationScreen } from "./screens/PhoneRegistrationScreen";
 import { BottomNav } from "./components/BottomNav";
 import { RulesModal } from "./components/RulesModal";
 import { IconHelp } from "./components/Icons";
@@ -29,6 +30,7 @@ function profileFromUser(user: MeResponse["user"], demo = false): ProfileInfo {
     lastName: user.lastName,
     username: user.username,
     photoUrl: getWebApp()?.initDataUnsafe?.user?.photo_url ?? null,
+    phone: user.phone ?? null,
     demo,
     isAdmin: user.role === "admin",
   };
@@ -196,7 +198,7 @@ export default function App() {
   // One real-time service + account client per authenticated session. The
   // provider disposes the socket when the session's UI unmounts.
   const live = useMemo(() => {
-    if (!session) return null;
+    if (!session || !session.profile.phone) return null;
     return {
       service: new SocketGameService({ token: session.token }),
       account: createHttpAccount(session.token),
@@ -227,7 +229,19 @@ export default function App() {
         </div>
       )}
 
-      {phase === "ready" && session && live && (
+      {phase === "ready" && session && !session.profile.phone && (
+        <PhoneRegistrationScreen
+          token={session.token}
+          firstName={session.profile.firstName}
+          onRegistered={(phone) =>
+            setSession((prev) =>
+              prev ? { ...prev, profile: { ...prev.profile, phone } } : prev,
+            )
+          }
+        />
+      )}
+
+      {phase === "ready" && session && session.profile.phone && live && (
         <GameProvider
           profile={session.profile}
           balance={session.balance}
