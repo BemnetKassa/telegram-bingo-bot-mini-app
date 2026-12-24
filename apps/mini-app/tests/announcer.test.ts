@@ -115,7 +115,8 @@ describe("Amharic ball announcer", () => {
   it("builds Amharic ball call text for fallback speech", async () => {
     const { amharicBallText } = await loadAnnouncer();
     expect(amharicBallText(1)).toBe("ቢ፣ አንድ");
-    expect(amharicBallText(12)).toBe("አይ፣ አስራ ሁለት");
+    expect(amharicBallText(12)).toBe("ቢ፣ አስራ ሁለት");
+    expect(amharicBallText(17)).toBe("አይ፣ አስራ ሰባት");
     expect(amharicBallText(45)).toBe("ኤን፣ አርባ አምስት");
     expect(amharicBallText(75)).toBe("ኦ፣ ሰባ አምስት");
   });
@@ -156,7 +157,7 @@ describe("Amharic ball announcer", () => {
 
     expect(spoken).toHaveLength(1);
     expect(spoken[0]).toMatchObject({
-      text: "አይ፣ አስራ ሁለት",
+      text: "ቢ፣ አስራ ሁለት",
       lang: "am-ET",
       voice: { lang: "am-ET" },
     });
