@@ -14,7 +14,9 @@
     "start": "npm run start -w @bingo/api",
     "dev:api": "npm run dev -w @bingo/api",
     "dev:bot": "npm run dev -w @bingo/bot",
-    "dev:mini-app": "npm run dev -w @bingo/mini-app"
+    "dev:mini-app": "npm run dev -w @bingo/mini-app",
+    "db:studio": "prisma studio --port 5555",
+    "db:pull": "prisma db pull"
   },
   "engines": {
     "node": ">=20"
@@ -22,5 +24,10 @@
   "dependencies": {
     "@neon/config": "^1.18.1",
     "@neon/env": "^2.1.30"
+  },
+  "devDependencies": {
+    "@prisma/client": "^7.10.1",
+    "dotenv": "^18.0.10",
+    "prisma": "^7.10.1"
   }
 }

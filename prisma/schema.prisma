@@ -1,0 +1,251 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model admin_audit_logs {
+  id             String   @id @db.Uuid
+  admin_user_id  String   @db.Uuid
+  action         String
+  target_user_id String?  @db.Uuid
+  payload        Json?
+  created_at     DateTime @default(now()) @db.Timestamptz(6)
+  users          users    @relation(fields: [admin_user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model bingo_entries {
+  round_id     String       @db.Uuid
+  user_id      String       @db.Uuid
+  cartela      Int
+  stake        Int
+  status       String       @default("joined")
+  prize        Int          @default(0)
+  pattern      String?
+  joined_at    DateTime     @default(now()) @db.Timestamptz(6)
+  finished_at  DateTime?    @db.Timestamptz(6)
+  bingo_rounds bingo_rounds @relation(fields: [round_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users        users        @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([round_id, user_id, cartela])
+  @@unique([round_id, cartela])
+  @@index([user_id, joined_at(sort: Desc)], map: "bingo_entries_user_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model bingo_rounds {
+  id                   String          @id @db.Uuid
+  code                 String          @unique
+  stake                Int
+  round_no             Int
+  phase                String          @default("registration")
+  registration_ends_at DateTime        @db.Timestamptz(6)
+  live_started_at      DateTime?       @db.Timestamptz(6)
+  finished_at          DateTime?       @db.Timestamptz(6)
+  called_numbers       Int[]           @default([])
+  derash               Int             @default(0)
+  winner_user_id       String?         @db.Uuid
+  winner_name          String?
+  winner_cartela       Int?
+  winner_pattern       String?
+  winner_prize         Int             @default(0)
+  created_at           DateTime        @default(now()) @db.Timestamptz(6)
+  bingo_entries        bingo_entries[]
+  users                users?          @relation(fields: [winner_user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([stake, round_no])
+  @@index([stake, phase])
+}
+
+model bonus_claims {
+  user_id    String   @db.Uuid
+  claim_date String
+  amount     Int
+  ledger_id  String?  @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  users      users    @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([user_id, claim_date])
+}
+
+model cards {
+  id         String   @id @db.Uuid
+  game_id    String   @db.Uuid
+  player_key String
+  user_id    String?  @db.Uuid
+  is_bot     Boolean  @default(false)
+  card_index Int
+  numbers    Json
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  games      games    @relation(fields: [game_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users      users?   @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([game_id, player_key, card_index])
+}
+
+model claims {
+  id         String   @id @db.Uuid
+  game_id    String   @db.Uuid
+  player_key String
+  user_id    String?  @db.Uuid
+  card_id    String?  @db.Uuid
+  claim_type String
+  status     String
+  reason     String?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  games      games    @relation(fields: [game_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users      users?   @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model game_players {
+  game_id      String   @db.Uuid
+  player_key   String
+  user_id      String?  @db.Uuid
+  display_name String
+  is_bot       Boolean  @default(false)
+  card_count   Int
+  paid_amount  Int      @default(0)
+  payout       Int      @default(0)
+  joined_at    DateTime @default(now()) @db.Timestamptz(6)
+  games        games    @relation(fields: [game_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users        users?   @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([game_id, player_key])
+}
+
+model games {
+  id             String         @id @db.Uuid
+  room_id        String         @db.Uuid
+  status         String
+  seed           String?
+  seed_hash      String
+  called_numbers Int[]          @default([])
+  pot            Int            @default(0)
+  rake           Int            @default(0)
+  started_at     DateTime       @default(now()) @db.Timestamptz(6)
+  ended_at       DateTime?      @db.Timestamptz(6)
+  winner_user_id String?        @db.Uuid
+  created_at     DateTime       @default(now()) @db.Timestamptz(6)
+  cards          cards[]
+  claims         claims[]
+  game_players   game_players[]
+  rooms          rooms          @relation(fields: [room_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([room_id, started_at(sort: Desc)], map: "games_room_started_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model ledger_entries {
+  id              String   @id @db.Uuid
+  wallet_id       String   @db.Uuid
+  game_id         String?  @db.Uuid
+  type            String
+  amount          Int
+  balance_after   Int
+  idempotency_key String   @unique
+  metadata        Json?
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  wallets         wallets  @relation(fields: [wallet_id], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([wallet_id, created_at(sort: Desc)], map: "ledger_wallet_created_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model payment_requests {
+  id          String    @id @db.Uuid
+  user_id     String    @db.Uuid
+  kind        String
+  method      String
+  phone       String
+  amount      Int
+  reference   String?
+  status      String    @default("pending")
+  note        String?
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  reviewed_at DateTime? @db.Timestamptz(6)
+  reviewed_by String?   @db.Uuid
+  ledger_id   String?   @db.Uuid
+  users       users     @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([status, created_at(sort: Desc)], map: "payment_requests_status_idx")
+  @@index([user_id, created_at(sort: Desc)], map: "payment_requests_user_idx")
+}
+
+model referrals {
+  id                                 String   @id @db.Uuid
+  referrer_id                        String   @db.Uuid
+  referee_id                         String   @unique @db.Uuid
+  status                             String   @default("pending")
+  rewarded_ledger_id                 String?  @db.Uuid
+  created_at                         DateTime @default(now()) @db.Timestamptz(6)
+  users_referrals_referee_idTousers  users    @relation("referrals_referee_idTousers", fields: [referee_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users_referrals_referrer_idTousers users    @relation("referrals_referrer_idTousers", fields: [referrer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model rooms {
+  id                   String  @id @db.Uuid
+  code                 String  @unique
+  name                 String
+  buy_in               Int
+  card_price           Int
+  min_players          Int     @default(2)
+  max_players          Int     @default(30)
+  max_cards_per_player Int     @default(4)
+  call_interval_ms     Int     @default(5000)
+  intermission_ms      Int     @default(30000)
+  line_share_bps       Int     @default(3000)
+  rake_bps             Int     @default(0)
+  bot_fill             Int     @default(0)
+  is_active            Boolean @default(true)
+  sort_order           Int     @default(0)
+  games                games[]
+}
+
+model schema_migrations {
+  id         String   @id
+  applied_at DateTime @default(now()) @db.Timestamptz(6)
+}
+
+model users {
+  id                                     String             @id @db.Uuid
+  telegram_id                            BigInt             @unique
+  username                               String?
+  first_name                             String             @default("Player")
+  last_name                              String?
+  language                               String             @default("en")
+  role                                   String             @default("player")
+  is_banned                              Boolean            @default(false)
+  referral_code                          String             @unique
+  referred_by                            String?            @db.Uuid
+  created_at                             DateTime           @default(now()) @db.Timestamptz(6)
+  last_seen_at                           DateTime           @default(now()) @db.Timestamptz(6)
+  phone                                  String?            @unique(where: raw("(phone IS NOT NULL)"))
+  registered_at                          DateTime?          @db.Timestamptz(6)
+  admin_audit_logs                       admin_audit_logs[]
+  bingo_entries                          bingo_entries[]
+  bingo_rounds                           bingo_rounds[]
+  bonus_claims                           bonus_claims[]
+  cards                                  cards[]
+  claims                                 claims[]
+  game_players                           game_players[]
+  payment_requests                       payment_requests[]
+  referrals_referrals_referee_idTousers  referrals?         @relation("referrals_referee_idTousers")
+  referrals_referrals_referrer_idTousers referrals[]        @relation("referrals_referrer_idTousers")
+  users                                  users?             @relation("usersTousers", fields: [referred_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  other_users                            users[]            @relation("usersTousers")
+  wallets                                wallets?
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model wallets {
+  user_id        String           @id @db.Uuid
+  balance        Int              @default(0)
+  updated_at     DateTime         @default(now()) @db.Timestamptz(6)
+  ledger_entries ledger_entries[]
+  users          users            @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
