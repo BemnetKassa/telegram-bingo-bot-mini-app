@@ -2,13 +2,7 @@ import { createContext, useContext, useEffect, useRef, useSyncExternalStore, typ
 import type { BingoHistoryEntry, LedgerEntryView, PublicConfig } from "@bingo/shared";
 import { createDefaultGameService, type GameService, type RoundState, type Stake } from "../services/gameService";
 import { ApiError, type AccountApi, type PaymentRequestView } from "../lib/api";
-import {
-  announceBall,
-  announceBingo,
-  primeAudio,
-  stopAnnouncements,
-  type AnnouncementLanguage,
-} from "../utils/announcer";
+import { announceBall, announceBingo, primeAudio, stopAnnouncements } from "../utils/announcer";
 import {
   applyCalledNumbers,
   createEmptyMarks,
@@ -63,8 +57,6 @@ export interface GameStoreState {
   marked: Marks;
   automatic: boolean;
   muted: boolean;
-  /** Spoken ball-call language: Amharic clips (default) or English TTS. */
-  announcementLanguage: AnnouncementLanguage;
   /** Server-side round history for this player. */
   history: BingoHistoryEntry[];
   historyLoading: boolean;
@@ -74,7 +66,6 @@ export interface GameStoreState {
   payments: PaymentRequestView[];
   walletLoading: boolean;
   config: PublicConfig | null;
-  dailyBonusBusy: boolean;
   rulesOpen: boolean;
   toast: Toast | null;
   refreshing: boolean;
@@ -102,20 +93,11 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
-function readSettings(): {
-  automatic: boolean;
-  muted: boolean;
-  announcementLanguage: AnnouncementLanguage;
-} {
-  const raw = readJson<{
-    automatic?: boolean;
-    muted?: boolean;
-    announcementLanguage?: string;
-  }>(KEY_SETTINGS, {});
+function readSettings(): { automatic: boolean; muted: boolean } {
+  const raw = readJson<{ automatic?: boolean; muted?: boolean }>(KEY_SETTINGS, {});
   return {
     automatic: typeof raw.automatic === "boolean" ? raw.automatic : true,
     muted: typeof raw.muted === "boolean" ? raw.muted : false,
-    announcementLanguage: raw.announcementLanguage === "en" ? "en" : "am",
   };
 }
 
@@ -193,14 +175,12 @@ export class GameStore {
       marked,
       automatic: settings.automatic,
       muted: settings.muted,
-      announcementLanguage: settings.announcementLanguage,
       history: [],
       historyLoading: Boolean(this.account),
       ledger: [],
       payments: [],
       walletLoading: Boolean(this.account),
       config: null,
-      dailyBonusBusy: false,
       rulesOpen: false,
       toast: null,
       refreshing: false,
@@ -245,7 +225,6 @@ export class GameStore {
     writeJson(KEY_SETTINGS, {
       automatic: this.state.automatic,
       muted: this.state.muted,
-      announcementLanguage: this.state.announcementLanguage,
     });
   }
 
@@ -386,10 +365,12 @@ export class GameStore {
           this.marksByCartela.set(cartela, updated);
         }
       }
-      if (grew && owned.length > 0) {
+      // Announce every new call for all watchers — players with cartelas and
+      // spectators who are only watching the round.
+      if (grew && newCalls.length > 0) {
         const latest = newCalls[newCalls.length - 1];
         if (latest !== undefined) {
-          announceBall(latest, this.state.muted, this.state.announcementLanguage);
+          announceBall(latest, this.state.muted);
         }
       }
 
@@ -469,7 +450,7 @@ export class GameStore {
       const winners = next.winners?.length ? next.winners : next.winner ? [next.winner] : [];
       if (view === "live" && winners.length > 0) {
         const youWon = winners.some((winner) => winner.kind === "you");
-        announceBingo(this.state.muted, this.state.announcementLanguage, youWon);
+        announceBingo(this.state.muted, youWon);
       }
       void this.refreshWallet({ silent: true });
       void this.loadHistory();
@@ -528,7 +509,7 @@ export class GameStore {
     primeAudio();
     if (this.state.balance < stake) {
       haptic("error");
-      this.showToast("Not enough ETB — claim your daily bonus or deposit in the Wallet tab.", "error");
+      this.showToast("Not enough ETB — deposit in the Wallet tab to top up.", "error");
       this.set({ tab: "wallet" });
       void this.refreshWallet({ silent: true });
       return;
@@ -648,20 +629,6 @@ export class GameStore {
     else primeAudio();
     this.set({ muted });
     this.persistSettings();
-  };
-
-  setAnnouncementLanguage = (announcementLanguage: AnnouncementLanguage): void => {
-    if (announcementLanguage !== "am" && announcementLanguage !== "en") return;
-    if (this.state.announcementLanguage === announcementLanguage) return;
-    haptic("select");
-    stopAnnouncements();
-    primeAudio();
-    this.set({ announcementLanguage });
-    this.persistSettings();
-  };
-
-  toggleAnnouncementLanguage = (): void => {
-    this.setAnnouncementLanguage(this.state.announcementLanguage === "am" ? "en" : "am");
   };
 
   /** Manual daub: only called numbers can be marked when Automatic is off. */
@@ -827,30 +794,6 @@ export class GameStore {
     } catch {
       if (this.disposed || req !== this.historyReqSeq) return;
       this.set({ historyLoading: false });
-    }
-  };
-
-  /** Claim today's daily bonus (once per UTC day, credited by the backend). */
-  claimDailyBonus = async (): Promise<void> => {
-    if (!this.account) {
-      this.showToast("Wallet is not connected.", "error");
-      return;
-    }
-    if (this.state.dailyBonusBusy) return;
-    haptic("light");
-    this.set({ dailyBonusBusy: true });
-    try {
-      const res = await this.account.dailyBonus();
-      if (this.disposed) return;
-      haptic("success");
-      this.set({ balance: Math.max(0, Math.round(res.balance)) });
-      this.showToast(`+${formatNumber(res.amount)} ETB daily bonus credited.`, "success");
-      void this.refreshWallet({ silent: true });
-    } catch (err) {
-      haptic("error");
-      this.showToast(this.errorMessage(err, "Could not claim the daily bonus."), "error");
-    } finally {
-      if (!this.disposed) this.set({ dailyBonusBusy: false });
     }
   };
 

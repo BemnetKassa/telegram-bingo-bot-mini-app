@@ -32,8 +32,6 @@ services:
         value: "86400"
       - key: STARTING_GRANT
         value: "10"
-      - key: DAILY_BONUS
-        value: "100"
       - key: REFERRAL_BONUS
         value: "100"
       - key: MIN_GAMES_FOR_WITHDRAW

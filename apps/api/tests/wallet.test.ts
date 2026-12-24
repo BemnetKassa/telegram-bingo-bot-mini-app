@@ -99,14 +99,19 @@ describe("auth endpoints", () => {
   });
 });
 
-describe("daily bonus", () => {
-  it("credits the bonus once per day", async () => {
+describe("daily bonus removal", () => {
+  it("only grants the 10 ETB welcome bonus and no longer exposes a daily bonus endpoint", async () => {
     const user = await login(app, 1006);
-    const res = await request(app.app).post("/api/wallet/daily-bonus").set("Authorization", `Bearer ${user.token}`).expect(200);
-    expect(res.body).toEqual({ balance: 110, amount: 100 });
+    expect(user.balance).toBe(10);
 
-    const again = await request(app.app).post("/api/wallet/daily-bonus").set("Authorization", `Bearer ${user.token}`).expect(409);
-    expect(again.body.error.code).toBe("ALREADY_CLAIMED");
+    const res = await request(app.app)
+      .post("/api/wallet/daily-bonus")
+      .set("Authorization", `Bearer ${user.token}`);
+    expect(res.status).toBe(404);
+
+    const config = await request(app.app).get("/api/config").expect(200);
+    expect(config.body).toMatchObject({ startingGrant: 10 });
+    expect(config.body).not.toHaveProperty("dailyBonus");
   });
 });
 

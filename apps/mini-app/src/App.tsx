@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MeResponse } from "@bingo/shared";
 import { api, ApiError, createAdminApi, createHttpAccount, type AdminApi, type LoginResponse } from "./lib/api";
 import { getWebApp, hasTelegramInitData, initTelegramUi } from "./lib/telegram";
+import { primeAudio } from "./utils/announcer";
 import { SocketGameService } from "./services/socketGameService";
 import { GameProvider, useGame, type ProfileInfo, type ToastTone } from "./store/gameStore";
 import { HomeScreen } from "./screens/HomeScreen";
@@ -121,6 +122,22 @@ export default function App() {
   const [bootError, setBootError] = useState("");
   const [session, setSession] = useState<Session | null>(null);
   const bootIdRef = useRef(0);
+
+  // Unlock audio on the first tap/click/key so mobile WebViews and desktop
+  // browsers can play English ball calls that arrive later over the socket.
+  useEffect(() => {
+    const unlock = () => primeAudio();
+    window.addEventListener("pointerdown", unlock, true);
+    window.addEventListener("touchstart", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+    window.addEventListener("click", unlock, true);
+    return () => {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("touchstart", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+      window.removeEventListener("click", unlock, true);
+    };
+  }, []);
 
   // Telegram WebApp: expand, safe-area/viewport height and header colors.
   useEffect(() => {

@@ -22,7 +22,6 @@ const envSchema = z.object({
   TELEGRAM_INITDATA_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(86400),
   ADMIN_TELEGRAM_IDS: z.string().default(""),
   STARTING_GRANT: z.coerce.number().int().nonnegative().default(10),
-  DAILY_BONUS: z.coerce.number().int().positive().default(100),
   REFERRAL_BONUS: z.coerce.number().int().nonnegative().default(100),
   MIN_GAMES_FOR_WITHDRAW: z.coerce.number().int().nonnegative().default(10),
   CORS_ORIGIN: z.string().default("*"),
@@ -51,7 +50,6 @@ export interface AppConfig {
   initDataMaxAgeSeconds: number;
   adminIds: number[];
   startingGrant: number;
-  dailyBonus: number;
   referralBonus: number;
   minGamesForWithdraw: number;
   corsOrigin: string;
@@ -92,7 +90,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     initDataMaxAgeSeconds: e.TELEGRAM_INITDATA_MAX_AGE_SECONDS,
     adminIds: e.ADMIN_TELEGRAM_IDS.split(",").map((s) => s.trim()).filter(Boolean).map(Number).filter((n) => Number.isFinite(n)),
     startingGrant: e.STARTING_GRANT,
-    dailyBonus: e.DAILY_BONUS,
     referralBonus: e.REFERRAL_BONUS,
     minGamesForWithdraw: e.MIN_GAMES_FOR_WITHDRAW,
     corsOrigin: e.CORS_ORIGIN,

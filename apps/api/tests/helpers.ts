@@ -14,7 +14,6 @@ export function testConfig(env: Record<string, string> = {}) {
     BOT_TOKEN: TEST_BOT_TOKEN,
     JWT_SECRET: "test-secret-please-change",
     STARTING_GRANT: "10",
-    DAILY_BONUS: "100",
     REFERRAL_BONUS: "100",
     ADMIN_TELEGRAM_IDS: String(ADMIN_TELEGRAM_ID),
     INTERMISSION_MS: "120",

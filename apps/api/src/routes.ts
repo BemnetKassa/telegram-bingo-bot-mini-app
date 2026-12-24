@@ -10,7 +10,6 @@ import type { GameEngine } from "./game/engine";
 import { isBingoStake, type BingoEngine } from "./game/bingoEngine";
 import { listBingoHistory } from "./services/bingoHistory";
 import { loginOrRegister } from "./services/users";
-import { claimDailyBonus } from "./services/bonus";
 import { getBalance, listLedger } from "./services/wallet";
 import { adminAdjustBalance } from "./services/admin";
 import { notifyPaymentDecision } from "./services/notifications";
@@ -101,7 +100,6 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
     res.json({
       botUsername: config.botUsername ?? null,
       startingGrant: config.startingGrant,
-      dailyBonus: config.dailyBonus,
       referralBonus: config.referralBonus,
     });
   });
@@ -202,12 +200,6 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
     const limit = Number(req.query.limit ?? 50);
     const entries = await listLedger(db, session.id, Number.isFinite(limit) ? limit : 50);
     res.json({ entries });
-  });
-
-  router.post("/wallet/daily-bonus", requireAuth, actionLimiter, async (_req, res) => {
-    const session = getSessionUser(res);
-    const result = await claimDailyBonus(db, config, session.id);
-    res.json(result);
   });
 
   router.get("/wallet/payments", requireAuth, async (req, res) => {

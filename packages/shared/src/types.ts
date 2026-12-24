@@ -180,7 +180,6 @@ export interface QueueState {
 export interface PublicConfig {
   botUsername: string | null;
   startingGrant: number;
-  dailyBonus: number;
   referralBonus: number;
 }
 

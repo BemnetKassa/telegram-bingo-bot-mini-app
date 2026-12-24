@@ -37,7 +37,7 @@ function methodLabel(method: PaymentRequestView["method"]): string {
 export function WalletScreen() {
   const { state, store } = useGame();
   const { ledger, payments, config, walletLoading } = state;
-  const bonus = config?.dailyBonus;
+  const welcomeBonus = config?.startingGrant ?? 10;
 
   return (
     <div className="animate-rise px-4 pb-28 pt-4">
@@ -78,29 +78,18 @@ export function WalletScreen() {
           One ETB balance for the 10 ETB table. Your stake is deducted when a round goes live and Bingo
           winnings are credited back instantly.
         </p>
+        <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-400/10 px-2.5 py-1 text-[10px] font-bold text-emerald-200 ring-1 ring-emerald-300/20">
+          <IconGift width={12} height={12} />
+          {formatNumber(welcomeBonus)} ETB welcome bonus credited on registration
+        </p>
       </section>
 
       {/* Actions */}
-      <section className="mt-3 grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          disabled={state.dailyBonusBusy}
-          onClick={() => void store.claimDailyBonus()}
-          className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500 px-3 py-3 text-xs font-extrabold text-white shadow-lg shadow-emerald-900/40 ring-1 ring-white/20 transition active:scale-[0.98] disabled:opacity-60"
-        >
-          <IconGift width={16} height={16} />
-          <span>
-            {state.dailyBonusBusy
-              ? "Claiming…"
-              : bonus
-                ? `Daily Bonus +${formatNumber(bonus)}`
-                : "Daily Bonus"}
-          </span>
-        </button>
+      <section className="mt-3">
         <button
           type="button"
           onClick={store.openDeposit}
-          className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#0284c7] via-[#06b6d4] to-[#3b82f6] px-3 py-3 text-xs font-extrabold text-white shadow-lg shadow-cyan-900/40 ring-1 ring-white/20 transition active:scale-[0.98]"
+          className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#0284c7] via-[#06b6d4] to-[#3b82f6] px-3 py-3 text-xs font-extrabold text-white shadow-lg shadow-cyan-900/40 ring-1 ring-white/20 transition active:scale-[0.98]"
         >
           <IconWallet width={16} height={16} />
           <span>Deposit via Bot</span>
@@ -150,7 +139,7 @@ export function WalletScreen() {
         <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-white/55">Wallet Activity</h2>
         {ledger.length === 0 ? (
           <div className="mt-2 rounded-2xl glass px-4 py-6 text-center text-xs font-medium text-white/40">
-            {walletLoading ? "Loading your activity…" : "No wallet activity yet. Claim your daily bonus or join a round."}
+            {walletLoading ? "Loading your activity…" : "No wallet activity yet. Join a round to see your entries here."}
           </div>
         ) : (
           <ul className="mt-2 space-y-1.5">

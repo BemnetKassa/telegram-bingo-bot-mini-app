@@ -1,14 +1,15 @@
 import { letterFor } from "./bingo";
 
 /**
- * Optional ball announcements: a short Web Audio chime plus either a bundled
- * Amharic voice clip or an English SpeechSynthesis call ("N, 45"). Both are
- * best-effort and silently skipped when unavailable or when muted.
+ * English ball announcements: a short Web Audio chime plus a bundled English
+ * voice clip ("N, 45"). Clips are decoded once and played through a Web Audio
+ * context that is unlocked by the first user gesture, which works on mobile
+ * Telegram WebViews as well as desktop browsers. HTMLAudio and SpeechSynthesis
+ * are fallbacks when Web Audio is unavailable.
  */
 
-export type AnnouncementLanguage = "am" | "en";
-
 let audioCtx: AudioContext | null = null;
+let activeSource: AudioBufferSourceNode | null = null;
 let activeClip: HTMLAudioElement | null = null;
 let unlockedMedia = false;
 let announcementSeq = 0;
@@ -18,110 +19,18 @@ type AudioElementCtor = new (src?: string) => HTMLAudioElement;
 
 /** Short silent WAV used to unlock HTMLAudio playback during a user gesture. */
 const SILENT_AUDIO_DATA_URI =
-  "data:audio/wav;base64,UklGRoYBAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAATElTVBoAAABJTkZPSVNGVA4AAABMYXZmNjIuMTAuMTAxAGRhdGFAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  "data:audio/wav;base64,UklGRoYBAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAATElTVBoAAABJTkZPSVNGVA4AAABMYXZmNjIuMTAuMTAxAGRhdGFAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
-const AM_LETTERS: Record<string, string> = {
-  B: "ቢ",
-  I: "አይ",
-  N: "ኤን",
-  G: "ጂ",
-  O: "ኦ",
-};
-
-const AM_NUMBERS = [
-  "",
-  "አንድ",
-  "ሁለት",
-  "ሶስት",
-  "አራት",
-  "አምስት",
-  "ስድስት",
-  "ሰባት",
-  "ስምንት",
-  "ዘጠኝ",
-  "አስር",
-  "አስራ አንድ",
-  "አስራ ሁለት",
-  "አስራ ሶስት",
-  "አስራ አራት",
-  "አስራ አምስት",
-  "አስራ ስድስት",
-  "አስራ ሰባት",
-  "አስራ ስምንት",
-  "አስራ ዘጠኝ",
-  "ሃያ",
-  "ሃያ አንድ",
-  "ሃያ ሁለት",
-  "ሃያ ሶስት",
-  "ሃያ አራት",
-  "ሃያ አምስት",
-  "ሃያ ስድስት",
-  "ሃያ ሰባት",
-  "ሃያ ስምንት",
-  "ሃያ ዘጠኝ",
-  "ሰላሳ",
-  "ሰላሳ አንድ",
-  "ሰላሳ ሁለት",
-  "ሰላሳ ሶስት",
-  "ሰላሳ አራት",
-  "ሰላሳ አምስት",
-  "ሰላሳ ስድስት",
-  "ሰላሳ ሰባት",
-  "ሰላሳ ስምንት",
-  "ሰላሳ ዘጠኝ",
-  "አርባ",
-  "አርባ አንድ",
-  "አርባ ሁለት",
-  "አርባ ሶስት",
-  "አርባ አራት",
-  "አርባ አምስት",
-  "አርባ ስድስት",
-  "አርባ ሰባት",
-  "አርባ ስምንት",
-  "አርባ ዘጠኝ",
-  "አምሳ",
-  "አምሳ አንድ",
-  "አምሳ ሁለት",
-  "አምሳ ሶስት",
-  "አምሳ አራት",
-  "አምሳ አምስት",
-  "አምሳ ስድስት",
-  "አምሳ ሰባት",
-  "አምሳ ስምንት",
-  "አምሳ ዘጠኝ",
-  "ስልሳ",
-  "ስልሳ አንድ",
-  "ስልሳ ሁለት",
-  "ስልሳ ሶስት",
-  "ስልሳ አራት",
-  "ስልሳ አምስት",
-  "ስልሳ ስድስት",
-  "ስልሳ ሰባት",
-  "ስልሳ ስምንት",
-  "ስልሳ ዘጠኝ",
-  "ሰባ",
-  "ሰባ አንድ",
-  "ሰባ ሁለት",
-  "ሰባ ሶስት",
-  "ሰባ አራት",
-  "ሰባ አምስት",
-] as const;
+const bufferCache = new Map<string, Promise<AudioBuffer>>();
 
 function soundBaseUrl(): string {
   const base = (import.meta.env.BASE_URL || "/").replace(/\/?$/, "/");
-  return `${base}sounds/am/`;
+  return `${base}sounds/en/`;
 }
 
-/** URL of a bundled Amharic sound clip (ball-1..75, bingo, win). */
-export function amharicSoundUrl(name: string): string {
+/** URL of a bundled English announcement clip (ball-1..75, bingo, win). */
+export function englishSoundUrl(name: string): string {
   return `${soundBaseUrl()}${name}.mp3`;
-}
-
-/** Amharic text fallback for browsers where bundled clip playback fails. */
-export function amharicBallText(n: number): string {
-  const letter = AM_LETTERS[letterFor(n)] ?? "";
-  const number = Number.isInteger(n) && n >= 1 && n <= 75 ? AM_NUMBERS[n] : String(n);
-  return `${letter}፣ ${number}`;
 }
 
 function getAudioCtor(): AudioContextCtor | null {
@@ -137,6 +46,18 @@ function getAudioElementCtor(): AudioElementCtor | null {
   return typeof Audio !== "undefined" ? Audio : null;
 }
 
+function getOrCreateAudioContext(): AudioContext | null {
+  if (audioCtx) return audioCtx;
+  const Ctor = getAudioCtor();
+  if (!Ctor) return null;
+  try {
+    audioCtx = new Ctor();
+  } catch {
+    audioCtx = null;
+  }
+  return audioCtx;
+}
+
 function cancelSpeech(): void {
   try {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -144,6 +65,23 @@ function cancelSpeech(): void {
     }
   } catch {
     // Speech is optional.
+  }
+}
+
+function stopSource(): void {
+  if (!activeSource) return;
+  const source = activeSource;
+  activeSource = null;
+  try {
+    source.onended = null;
+    source.stop();
+  } catch {
+    // Already stopped or never started.
+  }
+  try {
+    source.disconnect();
+  } catch {
+    // Audio is optional.
   }
 }
 
@@ -160,7 +98,26 @@ function stopClip(): void {
   }
 }
 
-function playClip(url: string, onFailure: () => void): void {
+function loadBuffer(ctx: AudioContext, url: string): Promise<AudioBuffer> {
+  let pending = bufferCache.get(url);
+  if (!pending) {
+    const promise = (async () => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Failed to load announcement clip (${res.status})`);
+      const data = await res.arrayBuffer();
+      return await ctx.decodeAudioData(data);
+    })();
+    pending = promise;
+    bufferCache.set(url, promise);
+    promise.catch(() => {
+      if (bufferCache.get(url) === promise) bufferCache.delete(url);
+    });
+  }
+  return pending;
+}
+
+/** HTMLAudio fallback for browsers without Web Audio (or a blocked context). */
+function playViaElement(url: string, onFailure: () => void): void {
   const Ctor = getAudioElementCtor();
   if (!Ctor) {
     onFailure();
@@ -188,16 +145,54 @@ function playClip(url: string, onFailure: () => void): void {
   }
 }
 
-/** Call from a user gesture so mobile browsers allow audio later. */
+/** Primary path: decode the bundled English clip and play it via Web Audio. */
+function playClip(name: string, fallback: () => void): void {
+  const url = englishSoundUrl(name);
+  const seq = announcementSeq;
+  const stale = () => seq !== announcementSeq;
+  const ctx = getOrCreateAudioContext();
+  if (!ctx) {
+    playViaElement(url, () => {
+      if (!stale()) fallback();
+    });
+    return;
+  }
+
+  void (async () => {
+    const buffer = await loadBuffer(ctx, url);
+    if (stale()) return;
+    if (ctx.state === "suspended") await ctx.resume();
+    if (stale()) return;
+    if (ctx.state !== "running") throw new Error("Audio context is not running");
+    stopSource();
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    activeSource = source;
+    source.onended = () => {
+      if (activeSource === source) activeSource = null;
+    };
+    source.start(0);
+  })().catch(() => {
+    if (stale()) return;
+    playViaElement(url, () => {
+      if (!stale()) fallback();
+    });
+  });
+}
+
+/**
+ * Call from any user gesture (and on every tap/click/key) so mobile browsers
+ * unlock the AudioContext before the first asynchronous ball call arrives.
+ */
 export function primeAudio(): void {
-  try {
-    const Ctor = getAudioCtor();
-    if (Ctor) {
-      if (!audioCtx) audioCtx = new Ctor();
-      if (audioCtx.state === "suspended") void audioCtx.resume();
+  const ctx = getOrCreateAudioContext();
+  if (ctx && ctx.state === "suspended") {
+    try {
+      void ctx.resume().catch(() => {});
+    } catch {
+      // Audio is optional.
     }
-  } catch {
-    // Audio is optional.
   }
 
   if (unlockedMedia) return;
@@ -219,11 +214,10 @@ export function primeAudio(): void {
 
 function playChime(notes: number[] = [660, 880]): void {
   try {
-    primeAudio();
-    if (!audioCtx) return;
-    const now = audioCtx.currentTime;
+    const ctx = getOrCreateAudioContext();
+    if (!ctx || ctx.state !== "running") return;
+    const now = ctx.currentTime;
     notes.forEach((freq, i) => {
-      const ctx = audioCtx;
       if (!ctx) return;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -231,30 +225,19 @@ function playChime(notes: number[] = [660, 880]): void {
       osc.type = "sine";
       osc.frequency.value = freq;
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.085, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.075, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.15);
       osc.connect(gain).connect(ctx.destination);
       osc.start(start);
-      osc.stop(start + 0.18);
+      osc.stop(start + 0.17);
     });
   } catch {
     // Audio is optional.
   }
 }
 
-function hasSpeechVoice(languagePrefix: string): boolean {
-  try {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return false;
-    const voices = window.speechSynthesis?.getVoices?.() ?? [];
-    return voices.some((voice) =>
-      (voice.lang || "").toLowerCase().replace("_", "-").startsWith(languagePrefix),
-    );
-  } catch {
-    return false;
-  }
-}
-
-function speak(text: string, lang: string, voicePrefix?: string): void {
+/** English SpeechSynthesis fallback when the bundled clip cannot play. */
+function speak(text: string): void {
   try {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     const synth = window.speechSynthesis;
@@ -265,17 +248,15 @@ function speak(text: string, lang: string, voicePrefix?: string): void {
       (typeof SpeechSynthesisUtterance !== "undefined" ? SpeechSynthesisUtterance : null);
     if (!UtteranceCtor) return;
     const utterance = new UtteranceCtor(text);
-    utterance.lang = lang;
+    utterance.lang = "en-US";
     utterance.rate = 1;
     utterance.pitch = 1;
     utterance.volume = 1;
-    if (voicePrefix) {
-      const voices = synth.getVoices?.() ?? [];
-      const voice = voices.find((candidate) =>
-        (candidate.lang || "").toLowerCase().replace("_", "-").startsWith(voicePrefix),
-      );
-      if (voice) utterance.voice = voice;
-    }
+    const voices = synth.getVoices?.() ?? [];
+    const voice = voices.find((candidate) =>
+      (candidate.lang || "").toLowerCase().replace("_", "-").startsWith("en"),
+    );
+    if (voice) utterance.voice = voice;
     synth.cancel();
     synth.speak(utterance);
   } catch {
@@ -283,67 +264,41 @@ function speak(text: string, lang: string, voicePrefix?: string): void {
   }
 }
 
-function speakAmharicBall(n: number): void {
-  if (hasSpeechVoice("am")) {
-    speak(amharicBallText(n), "am-ET", "am");
-  } else {
-    speak(`${letterFor(n)}, ${n}`, "en-US");
-  }
-}
-
-export function announceBall(
-  n: number,
-  muted: boolean,
-  language: AnnouncementLanguage = "am",
-): void {
+export function announceBall(n: number, muted: boolean): void {
   if (muted) return;
   const seq = ++announcementSeq;
   cancelSpeech();
+  stopSource();
+  stopClip();
   playChime();
 
-  if (language === "en") {
-    stopClip();
-    speak(`${letterFor(n)}, ${n}`, "en-US");
+  if (!Number.isInteger(n) || n < 1 || n > 75) {
+    speak(String(n));
     return;
   }
 
-  // Preferred path: a bundled Amharic voice clip that works even when the
-  // device has no Amharic text-to-speech voice installed.
-  playClip(amharicSoundUrl(`ball-${n}`), () => {
-    if (seq !== announcementSeq) return;
-    speakAmharicBall(n);
+  playClip(`ball-${n}`, () => {
+    if (seq === announcementSeq) speak(`${letterFor(n)}, ${n}`);
   });
 }
 
-/** Play the Amharic "Bingo!" callout when a round finishes with winners. */
-export function announceBingo(
-  muted: boolean,
-  language: AnnouncementLanguage = "am",
-  youWon = false,
-): void {
+/** Play the "Bingo!" (or "Bingo! You won!") callout when a round finishes. */
+export function announceBingo(muted: boolean, youWon = false): void {
   if (muted) return;
   const seq = ++announcementSeq;
   cancelSpeech();
+  stopSource();
+  stopClip();
   playChime([523.25, 659.25, 783.99, 1046.5]);
 
-  if (language === "en") {
-    stopClip();
-    speak(youWon ? "Bingo! You won!" : "Bingo!", "en-US");
-    return;
-  }
-
-  playClip(amharicSoundUrl(youWon ? "win" : "bingo"), () => {
-    if (seq !== announcementSeq) return;
-    if (hasSpeechVoice("am")) {
-      speak(youWon ? "ቢንጎ! እንኳን ደስ አለዎት!" : "ቢንጎ!", "am-ET", "am");
-    } else {
-      speak(youWon ? "Bingo! You won!" : "Bingo!", "en-US");
-    }
+  playClip(youWon ? "win" : "bingo", () => {
+    if (seq === announcementSeq) speak(youWon ? "Bingo! You won!" : "Bingo!");
   });
 }
 
 export function stopAnnouncements(): void {
   announcementSeq += 1;
+  stopSource();
   stopClip();
   cancelSpeech();
 }

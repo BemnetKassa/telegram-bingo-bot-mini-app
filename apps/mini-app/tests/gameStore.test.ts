@@ -19,6 +19,15 @@ import {
   marksFromCalled,
 } from "../src/utils/bingo";
 
+const announcerMocks = vi.hoisted(() => ({
+  announceBall: vi.fn(),
+  announceBingo: vi.fn(),
+  primeAudio: vi.fn(),
+  stopAnnouncements: vi.fn(),
+}));
+
+vi.mock("../src/utils/announcer", () => announcerMocks);
+
 const PROFILE: ProfileInfo = {
   id: "u1",
   telegramId: 123,
@@ -190,7 +199,7 @@ const PAYMENTS: PaymentRequestView[] = [
   },
 ];
 
-const CONFIG: PublicConfig = { botUsername: "bingo_bot", startingGrant: 10, dailyBonus: 100, referralBonus: 100 };
+const CONFIG: PublicConfig = { botUsername: "bingo_bot", startingGrant: 10, referralBonus: 100 };
 
 function makeAccount(overrides: Partial<AccountApi> = {}) {
   let serverBalance = 777;
@@ -211,10 +220,6 @@ function makeAccount(overrides: Partial<AccountApi> = {}) {
     })),
     ledger: vi.fn(async () => LEDGER),
     history: vi.fn(async () => HISTORY),
-    dailyBonus: vi.fn(async () => {
-      serverBalance = 877;
-      return { balance: serverBalance, amount: 100 };
-    }),
     payments: vi.fn(async () => PAYMENTS),
     config: vi.fn(async () => CONFIG),
     ...overrides,
@@ -227,6 +232,10 @@ let store: GameStore | null = null;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("localStorage", new MemoryStorage());
+  announcerMocks.announceBall.mockClear();
+  announcerMocks.announceBingo.mockClear();
+  announcerMocks.primeAudio.mockClear();
+  announcerMocks.stopAnnouncements.mockClear();
 });
 
 afterEach(() => {
@@ -672,6 +681,36 @@ describe("GameStore with the full mock round", () => {
     expect(store.getState().tab).toBe("game");
   });
 
+  it("announces English ball calls and Bingo to spectators who are only watching", () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
+    service.emitState({
+      ...blankRound(),
+      roundNo: 1,
+      gameId: "BBSPEC01",
+      phase: "live",
+      liveStartedAt: 1_000,
+      playerCartelas: [],
+      called: [],
+    });
+    expect(store.getState().view).toBe("live");
+    expect(store.getState().card).toBeNull();
+
+    service.emitState({ ...service.getState(), called: [7] });
+    expect(announcerMocks.announceBall).toHaveBeenLastCalledWith(7, false);
+    service.emitState({ ...service.getState(), called: [7, 24] });
+    expect(announcerMocks.announceBall).toHaveBeenLastCalledWith(24, false);
+
+    service.emitState({
+      ...service.getState(),
+      phase: "finished",
+      finishedAt: 5_000,
+      nextRoundAt: 9_000,
+      winner: { kind: "other", name: "Abebe", cartela: 4, pattern: "Row 1", prize: 30 },
+    });
+    expect(announcerMocks.announceBingo).toHaveBeenLastCalledWith(false, false);
+  });
+
   it("supports manual daubing when Automatic is off and re-syncs when turned back on", () => {
     const service = makeMockService();
     store = new GameStore({ profile: PROFILE, balance: 500, service });
@@ -770,24 +809,18 @@ describe("GameStore with the full mock round", () => {
 
   it("remembers settings across sessions without persisting balances", () => {
     store = new GameStore({ profile: PROFILE, balance: 320, service: makeMockService() });
-    expect(store.getState().announcementLanguage).toBe("am");
     store.toggleMute();
     store.toggleAutomatic();
-    store.toggleAnnouncementLanguage();
     expect(store.getState().muted).toBe(true);
     expect(store.getState().automatic).toBe(false);
-    expect(store.getState().announcementLanguage).toBe("en");
     store.dispose();
     store = null;
 
     store = new GameStore({ profile: PROFILE, balance: 120, service: makeMockService() });
     expect(store.getState().muted).toBe(true);
     expect(store.getState().automatic).toBe(false);
-    expect(store.getState().announcementLanguage).toBe("en");
     expect(store.getState().balance).toBe(120);
-
-    store.setAnnouncementLanguage("am");
-    expect(store.getState().announcementLanguage).toBe("am");
+    expect(store.getState()).not.toHaveProperty("announcementLanguage");
   });
 });
 
@@ -810,30 +843,6 @@ describe("GameStore backend account integration", () => {
     expect(state.walletLoading).toBe(false);
     expect(state.historyLoading).toBe(false);
     expect(account.me).toHaveBeenCalledTimes(1);
-  });
-
-  it("claims the daily bonus through the API and surfaces ALREADY_CLAIMED errors", async () => {
-    const { account } = makeAccount();
-    store = new GameStore({ profile: PROFILE, balance: 0, service: new FakeGameService(), account });
-    await flush();
-
-    await store.claimDailyBonus();
-    expect(store.getState().balance).toBe(877);
-    expect(store.getState().toast).toMatchObject({ tone: "success" });
-    expect(store.getState().toast?.text).toContain("+100");
-    expect(store.getState().toast?.text).toContain("ETB");
-    await flush();
-    expect(store.getState().ledger).toEqual(LEDGER);
-
-    vi.mocked(account.dailyBonus).mockRejectedValueOnce(
-      new ApiError("ALREADY_CLAIMED", "Daily bonus already claimed today", 409),
-    );
-    await store.claimDailyBonus();
-    expect(store.getState().toast).toMatchObject({
-      tone: "error",
-      text: "Daily bonus already claimed today",
-    });
-    expect(store.getState().dailyBonusBusy).toBe(false);
   });
 
   it("opens the Telegram bot for deposits and refreshes the wallet on demand", async () => {

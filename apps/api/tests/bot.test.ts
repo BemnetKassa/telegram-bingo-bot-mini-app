@@ -55,18 +55,15 @@ describe("bot bridge endpoints", () => {
     expect(res.body).toEqual({ found: false, telegramId: 777777 });
   });
 
-  it("shows recent ledger activity after a daily bonus", async () => {
+  it("shows only the 10 ETB welcome bonus in ledger activity", async () => {
     await request(instance.app).post("/api/bot/register").set(botHeader).send({ telegramId: 700003, firstName: "Sara" });
     const session = await login(instance, 700003);
-    const bonus = await request(instance.app)
-      .post("/api/wallet/daily-bonus")
-      .set("Authorization", `Bearer ${session.token}`);
-    expect(bonus.status).toBe(200);
+    expect(session.balance).toBe(10);
 
     const profile = await request(instance.app).get("/api/bot/profile?telegramId=700003").set(botHeader);
-    expect(profile.body.balance).toBe(110);
-    expect(profile.body.entries[0]).toMatchObject({ type: "daily_bonus", amount: 100, balanceAfter: 110 });
-    expect(profile.body.entries).toHaveLength(2);
+    expect(profile.body.balance).toBe(10);
+    expect(profile.body.entries).toHaveLength(1);
+    expect(profile.body.entries[0]).toMatchObject({ type: "signup_grant", amount: 10, balanceAfter: 10 });
   });
 
   it("persists a language chosen with /language", async () => {
