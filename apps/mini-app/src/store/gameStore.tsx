@@ -127,6 +127,8 @@ export class GameStore {
   private walletReqSeq = 0;
   private historyReqSeq = 0;
   private claiming = false;
+  /** Winning state already auto-claimed, keyed by round/cartela/pattern. */
+  private autoClaimKey: string | null = null;
   private disposed = false;
   /** Generated grids for every cartela the player holds in the current round. */
   private cardsByCartela = new Map<number, BingoCard>();
@@ -200,6 +202,8 @@ export class GameStore {
       void this.refreshWallet();
       void this.loadHistory();
     }
+
+    if (this.state.round.phase === "live") this.maybeAutoClaim();
   }
 
   // -------------------------------------------------- external store plumbing
@@ -227,6 +231,7 @@ export class GameStore {
   private clearLiveCards(): void {
     this.cardsByCartela.clear();
     this.marksByCartela.clear();
+    this.autoClaimKey = null;
   }
 
   private cardFor(cartela: number): BingoCard {
@@ -373,6 +378,7 @@ export class GameStore {
         card: activeCartela !== null ? this.cardFor(activeCartela) : null,
         marked: activeCartela !== null ? this.marksFor(activeCartela) : createEmptyMarks(),
       });
+      this.maybeAutoClaim();
       return;
     }
 
@@ -431,6 +437,8 @@ export class GameStore {
       marked: hydrated.marked,
       winnerDismissed: false,
     });
+
+    if (next.phase === "live") this.maybeAutoClaim();
 
     if (next.phase === "finished" && prev.phase === "live") {
       void this.refreshWallet({ silent: true });
@@ -521,6 +529,7 @@ export class GameStore {
     } else {
       this.set({ view: "live" });
     }
+    this.maybeAutoClaim();
   };
 
   backToLobby = (): void => {
@@ -569,6 +578,7 @@ export class GameStore {
       card: this.cardFor(cartela),
       marked: this.marksFor(cartela),
     });
+    this.maybeAutoClaim();
   };
 
   /** Cartelas the player holds that currently have a completed line. */
@@ -598,6 +608,7 @@ export class GameStore {
           : this.state.marked,
     });
     this.persistSettings();
+    if (this.state.round.phase === "live") this.maybeAutoClaim();
   };
 
   toggleMute = (): void => {
@@ -637,44 +648,61 @@ export class GameStore {
     next[row][col] = !next[row][col];
     this.marksByCartela.set(activeCartela, next);
     this.set({ marked: next });
+    this.maybeAutoClaim();
   };
 
-  claimBingo = async (): Promise<void> => {
+  /** First owned cartela (active cartela first) that currently has a completed line. */
+  private findWinningCartela(): { cartela: number; patterns: ReturnType<typeof findWinningPatterns> } | null {
     const { round, activeCartela } = this.state;
-    if (round.phase !== "live" || round.playerCartelas.length === 0) return;
+    if (round.phase !== "live" || round.playerCartelas.length === 0) return null;
     const owned = round.playerCartelas;
     const ordered =
       activeCartela !== null && owned.includes(activeCartela)
         ? [activeCartela, ...owned.filter((cartela) => cartela !== activeCartela)]
         : [...owned];
-
-    let winningCartela: number | null = null;
-    let winningPatterns: ReturnType<typeof findWinningPatterns> = [];
     for (const cartela of ordered) {
       const patterns = findWinningPatterns(this.marksFor(cartela));
-      if (patterns.length > 0) {
-        winningCartela = cartela;
-        winningPatterns = patterns;
-        break;
-      }
+      if (patterns.length > 0) return { cartela, patterns };
     }
-    if (winningCartela === null) {
+    return null;
+  }
+
+  /** Press BINGO automatically once a completed line appears on any owned cartela. */
+  private maybeAutoClaim(): void {
+    if (this.disposed || this.claiming) return;
+    const candidate = this.findWinningCartela();
+    if (!candidate) return;
+    const key = `${this.state.round.gameId}:${candidate.cartela}:${candidate.patterns[0].label}`;
+    if (this.autoClaimKey === key) return;
+    this.autoClaimKey = key;
+    void this.claimBingo();
+  }
+
+  claimBingo = async (): Promise<void> => {
+    const { round } = this.state;
+    if (round.phase !== "live" || round.playerCartelas.length === 0) return;
+    if (this.claiming) return;
+    const candidate = this.findWinningCartela();
+    if (!candidate) {
       haptic("error");
       this.showToast("Not a Bingo yet — mark more called numbers!", "error");
       return;
     }
-    if (this.claiming) return;
+    const { cartela, patterns } = candidate;
     this.claiming = true;
     try {
-      const res = await this.service.claimBingo(winningPatterns[0].label, winningCartela);
+      const res = await this.service.claimBingo(patterns[0].label, cartela);
       if (this.disposed) return;
       if (res.ok) {
         haptic("success");
         this.showToast(
-          `Bingo! You won ${formatNumber(res.prize ?? 0)} ETB with ${res.pattern ?? winningPatterns[0].label}.`,
+          `Bingo! You won ${formatNumber(res.prize ?? 0)} ETB with ${res.pattern ?? patterns[0].label}.`,
           "success",
         );
       } else {
+        // Allow an automatic retry on the next snapshot if the claim failed
+        // transiently; manual taps still work too.
+        this.autoClaimKey = null;
         haptic("error");
         this.showToast(res.reason ?? "Could not claim Bingo.", "error");
       }

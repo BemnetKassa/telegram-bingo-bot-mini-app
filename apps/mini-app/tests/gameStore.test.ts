@@ -478,7 +478,7 @@ describe("GameStore resume & real-time sync", () => {
     expect(store.getState().round.winner).toMatchObject({ name: "Sara", cartela: 7 });
   });
 
-  it("holds two live cartelas, switches the active card and claims the active winning cartela", async () => {
+  it("holds two live cartelas, switches the active card and auto-claims a winning cartela", async () => {
     const service = new FakeGameService();
     store = new GameStore({ profile: PROFILE, balance: 500, service });
     const cardA = generateCartela(38);
@@ -491,7 +491,7 @@ describe("GameStore resume & real-time sync", () => {
       gameId: "BBTWO001",
       phase: "live",
       liveStartedAt: 1_000,
-      called: [...row],
+      called: [],
       botCartelas: {},
       players: [
         { id: "u1:38", name: "Tester", cartela: 38, isYou: true },
@@ -512,19 +512,62 @@ describe("GameStore resume & real-time sync", () => {
     store.setActiveCartela(41);
     expect(store.getState().activeCartela).toBe(41);
     expect(store.getState().card).toEqual(cardB);
-    expect(findWinningPatterns(store.getState().marked).map((p) => p.label)).toContain("Row 2");
+    expect(findWinningPatterns(store.getState().marked)).toEqual([]);
 
     // Switching back and forth keeps each cartela's marks.
     store.setActiveCartela(38);
     expect(store.getState().activeCartela).toBe(38);
     expect(store.getState().card).toEqual(cardA);
-    store.setActiveCartela(41);
 
+    // A new call completes a line on the other cartela (#41): the store
+    // presses BINGO automatically for the winning cartela.
     service.claimResult = { ok: true, prize: 40, pattern: "Row 2" };
-    await store.claimBingo();
+    service.emitState({ ...service.getState(), called: [...row] });
+    await flush();
     expect(service.claims).toEqual([{ pattern: "Row 2", cartela: 41 }]);
     expect(store.getState().toast).toMatchObject({ tone: "success" });
     expect(store.getState().toast?.text).toContain("Bingo! You won 40 ETB");
+
+    // Re-broadcasting the same snapshot does not submit a duplicate claim.
+    service.emitState({ ...service.getState() });
+    await flush();
+    expect(service.claims).toHaveLength(1);
+  });
+
+  it("auto-claims after the final manual daub when Automatic is off", async () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 500, service });
+    const card = generateCartela(38);
+    const row = card[0];
+
+    store.toggleAutomatic();
+    expect(store.getState().automatic).toBe(false);
+    service.emitState({
+      ...blankRound(),
+      roundNo: 1,
+      gameId: "BBMANUAL",
+      phase: "live",
+      liveStartedAt: 1_000,
+      called: [],
+      playerCartelas: [38],
+      derash: 30,
+    });
+    service.emitState({ ...service.getState(), called: [...row] });
+    expect(store.getState().marked).toEqual(createEmptyMarks());
+    expect(service.claims).toEqual([]);
+
+    for (let col = 0; col < 4; col += 1) {
+      store.tapCell(0, col);
+    }
+    expect(service.claims).toEqual([]);
+    expect(findWinningPatterns(store.getState().marked)).toEqual([]);
+
+    service.claimResult = { ok: true, prize: 30, pattern: "Row 1" };
+    store.tapCell(0, 4);
+    await flush();
+    expect(service.claims).toEqual([{ pattern: "Row 1", cartela: 38 }]);
+    expect(store.getState().toast).toMatchObject({ tone: "success" });
+    expect(store.getState().toast?.text).toContain("Bingo! You won 30 ETB");
   });
 
   it("shows an error and skips the service when claiming without a line", async () => {
@@ -569,10 +612,21 @@ describe("GameStore with the full mock round", () => {
     expect(state.balance).toBe(500);
 
     let claimed = false;
+    let expectedDerash = 0;
     for (let step = 0; step < 80 && !claimed; step += 1) {
       vi.advanceTimersByTime(100);
+      await flush();
       state = store.getState();
-      if (state.round.phase !== "live") break;
+      if (state.round.phase === "finished") {
+        expect(state.round.winner).toMatchObject({ kind: "you", prize: expectedDerash, cartela: free });
+        expect(state.toast).toMatchObject({ tone: "success" });
+        expect(state.toast?.text).toContain("Bingo! You won");
+        expect(state.toast?.text).toContain("ETB");
+        expect(state.winnerDismissed).toBe(false);
+        claimed = true;
+        break;
+      }
+      expectedDerash = state.round.derash;
       const latest = state.round.called[state.round.called.length - 1];
       if (latest !== undefined) {
         for (let r = 0; r < 5; r += 1) {
@@ -580,18 +634,6 @@ describe("GameStore with the full mock round", () => {
             if (state.card?.[r][c] === latest) expect(isCellDaubed(state.marked, r, c)).toBe(true);
           }
         }
-      }
-      if (findWinningPatterns(state.marked).length > 0) {
-        const derash = state.round.derash;
-        await store.claimBingo();
-        const after = store.getState();
-        expect(after.round.phase).toBe("finished");
-        expect(after.round.winner).toMatchObject({ kind: "you", prize: derash, cartela: free });
-        expect(after.toast).toMatchObject({ tone: "success" });
-        expect(after.toast?.text).toContain("Bingo! You won");
-        expect(after.toast?.text).toContain("ETB");
-        expect(after.winnerDismissed).toBe(false);
-        claimed = true;
       }
     }
     expect(claimed).toBe(true);
@@ -808,6 +850,8 @@ describe("GameStore backend account integration", () => {
     await flush();
     const card = generateCartela(38);
     const row = card[0];
+    // Failure ack on the automatic claim -> error toast, round untouched.
+    service.claimResult = { ok: false, reason: "This round has already finished." };
     service.emitState({
       ...blankRound(),
       roundNo: 1,
@@ -819,16 +863,14 @@ describe("GameStore backend account integration", () => {
       derash: 30,
     });
     expect(findWinningPatterns(marksFromCalled(card, row)).length).toBeGreaterThan(0);
-
-    // Failure ack -> error toast, round untouched.
-    service.claimResult = { ok: false, reason: "This round has already finished." };
-    await store.claimBingo();
+    await flush();
     expect(service.claims).toEqual([{ pattern: "Row 1", cartela: 38 }]);
     expect(store.getState().toast).toMatchObject({ tone: "error", text: "This round has already finished." });
 
-    // Success ack -> success toast with prize/pattern in ETB.
+    // Manual retry after a failure -> success toast with prize/pattern in ETB.
     service.claimResult = { ok: true, prize: 30, pattern: "Row 1" };
     await store.claimBingo();
+    expect(service.claims).toHaveLength(2);
     expect(store.getState().toast?.tone).toBe("success");
     expect(store.getState().toast?.text).toContain("30");
     expect(store.getState().toast?.text).toContain("ETB");
