@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { Markup, Telegraf, type Context } from "telegraf";
 import type { BotConfig } from "./config";
 import { detectLang, messages, type BotLang, type BotMessages } from "./messages";
@@ -27,6 +26,15 @@ export function buildMiniAppUrl(base: string, startapp?: string): string {
   const url = new URL(base);
   if (startapp) url.searchParams.set("startapp", startapp);
   return url.toString();
+}
+
+/**
+ * Public URL of the welcome logo, served by the Mini App host from
+ * apps/mini-app/public/bingoLogo.jpeg. Telegram fetches it directly, so the bot
+ * never has to upload image bytes through the webhook request.
+ */
+export function welcomePhotoUrl(miniAppUrl: string): string {
+  return new URL("/bingoLogo.jpeg", miniAppUrl).toString();
 }
 
 /** Extract and validate the deep-link payload from `/start <payload>`. */
@@ -101,10 +109,6 @@ function truncateText(text: string, max: number): string {
 function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
-
-// Welcome logo bundled with the bot (apps/bot/assets/bingoLogo.jpeg). Resolved from
-// this module so it works in both dev (src/) and the bundled build (dist/).
-const WELCOME_LOGO = readFileSync(new URL("../assets/bingoLogo.jpeg", import.meta.url));
 
 function webAppKeyboard(label: string, url: string) {
   return Markup.inlineKeyboard([[Markup.button.webApp(label, url)]]);
@@ -304,16 +308,16 @@ export function createBot(config: BotConfig): Telegraf {
     opts: { withLanguage?: boolean; telegramId?: number } = {},
   ): Promise<void> => {
     try {
-      await ctx.replyWithPhoto(
-        { source: WELCOME_LOGO, filename: "bingoLogo.jpeg" },
-        {
-          caption: m.start,
-          parse_mode: "HTML",
-          ...menuKeyboard(m, opts),
-        },
-      );
+      // Send the logo by URL so Telegram fetches it from the Mini App host. This
+      // keeps the webhook response fast — uploading the image through Render made
+      // Telegram time out ("Read timeout expired") and retry the /start update.
+      await ctx.replyWithPhoto(welcomePhotoUrl(config.miniAppUrl), {
+        caption: m.start,
+        parse_mode: "HTML",
+        ...menuKeyboard(m, opts),
+      });
     } catch (err) {
-      // Never leave /start without a welcome if Telegram rejects the photo upload.
+      // Never leave /start without a welcome if Telegram cannot fetch the photo.
       console.warn("[bot] welcome photo failed, sending text instead", err);
       await sendMenu(ctx, m, opts);
     }

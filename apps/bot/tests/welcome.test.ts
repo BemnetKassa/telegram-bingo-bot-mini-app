@@ -130,13 +130,12 @@ describe("bot /start welcome", () => {
     expect(labels).toContain("🎮 Play");
     expect(labels).toContain("💳 Deposit");
 
-    const photo = payload.photo as { source?: Buffer; filename?: string };
-    expect(photo.filename).toBe("bingoLogo.jpeg");
-    expect(Buffer.isBuffer(photo.source)).toBe(true);
-    // Real JPEG bytes from the logo the user added to the repo root.
-    const expectedLogo = readFileSync(new URL("../assets/bingoLogo.jpeg", import.meta.url));
-    expect(photo.source!.equals(expectedLogo)).toBe(true);
-    expect([...photo.source!.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
+    // Telegram fetches the logo as a URL from the Mini App host instead of the
+    // bot uploading bytes through the webhook.
+    expect(payload.photo).toBe("https://example.com/bingoLogo.jpeg");
+    const logo = readFileSync(new URL("../../mini-app/public/bingoLogo.jpeg", import.meta.url));
+    expect(logo.length).toBeGreaterThan(0);
+    expect([...logo.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
   });
 
   it("falls back to the text welcome menu if the photo upload fails", async () => {
