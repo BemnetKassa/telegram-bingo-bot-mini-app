@@ -214,6 +214,9 @@ describe("bot Telebirr deposit instructions", () => {
     const sent = messagesToPlayer();
     // One message with the Amharic instructions and no extra amount prompt.
     expect(sent).toHaveLength(1);
+    // No Menu button under the 👇 arrows; players send the pasted message directly.
+    const replyCall = apiCalls.find((call) => call.method === "sendMessage" && call.payload.chat_id === PLAYER_ID);
+    expect(replyCall?.payload.reply_markup).toBeUndefined();
     return sent[0];
   }
 

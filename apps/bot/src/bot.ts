@@ -447,9 +447,12 @@ export function createBot(config: BotConfig): Telegraf {
       return;
     }
     pending.set(from.id, { kind: "deposit_amount", method, at: Date.now() });
+    // No inline button here: the 👇 arrows point at the chat input box, where the
+    // player pastes the Telebirr message. A "Menu" button under the instructions
+    // made players tap it instead of sending the pasted message (which cancelled
+    // the pending deposit).
     await ctx.reply(m.depositAccount(escapeHtml(account), escapeHtml(accountName)), {
       parse_mode: "HTML",
-      ...backToMenuKeyboard(m),
     });
   });
 
