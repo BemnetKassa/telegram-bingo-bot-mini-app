@@ -126,6 +126,19 @@ export interface AdminAdjustResult {
   duplicate: boolean;
 }
 
+export interface DepositInfoView {
+  accountPhone: string;
+  accountName: string;
+  supportUsername: string;
+  updatedAt: string | null;
+}
+
+export interface DepositInfoInput {
+  accountPhone: string;
+  accountName: string;
+  supportUsername: string;
+}
+
 export interface AdminApproveResult {
   request: PaymentRequestView;
   balance: number;
@@ -140,6 +153,8 @@ export interface AdminApi {
   rejectPayment(id: string, reason?: string): Promise<{ request: PaymentRequestView }>;
   adjust(input: AdminAdjustInput): Promise<AdminAdjustResult>;
   audit(limit?: number): Promise<AdminAuditRow[]>;
+  depositInfo(): Promise<DepositInfoView>;
+  updateDepositInfo(input: DepositInfoInput): Promise<DepositInfoView>;
 }
 
 export function createAdminApi(token: string): AdminApi {
@@ -160,6 +175,9 @@ export function createAdminApi(token: string): AdminApi {
     adjust: (input) => request<AdminAdjustResult>("/api/admin/adjust", { method: "POST", body: input, token }),
     audit: async (limit = 15) =>
       (await request<{ rows: AdminAuditRow[] }>(`/api/admin/audit?limit=${limit}`, { token })).rows,
+    depositInfo: () => request<DepositInfoView>("/api/admin/deposit-info", { token }),
+    updateDepositInfo: (input) =>
+      request<DepositInfoView>("/api/admin/deposit-info", { method: "PUT", body: input, token }),
   };
 }
 

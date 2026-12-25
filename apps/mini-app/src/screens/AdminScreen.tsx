@@ -27,6 +27,7 @@ const AUDIT_LABELS: Record<string, string> = {
   balance_adjust: "Balance adjusted",
   payment_approve: "Payment approved",
   payment_reject: "Payment rejected",
+  deposit_info_update: "Deposit info updated",
 };
 
 const INPUT_CLASS =
@@ -94,6 +95,15 @@ export function AdminScreen({ api }: { api: AdminApi }) {
   const [audit, setAudit] = useState<AdminAuditRow[]>([]);
   const [auditLoading, setAuditLoading] = useState(true);
 
+  const [tab, setTab] = useState<"payments" | "deposit">("payments");
+  const [depositPhone, setDepositPhone] = useState("");
+  const [depositName, setDepositName] = useState("");
+  const [depositSupport, setDepositSupport] = useState("");
+  const [depositUpdatedAt, setDepositUpdatedAt] = useState<string | null>(null);
+  const [depositLoading, setDepositLoading] = useState(true);
+  const [depositError, setDepositError] = useState("");
+  const [depositSaving, setDepositSaving] = useState(false);
+
   const loadPayments = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
@@ -123,6 +133,27 @@ export function AdminScreen({ api }: { api: AdminApi }) {
     }
   }, [api]);
 
+  const loadDepositInfo = useCallback(
+    async (silent = false) => {
+      if (!silent) setDepositLoading(true);
+      setDepositError("");
+      try {
+        const info = await api.depositInfo();
+        setDepositPhone(info.accountPhone);
+        setDepositName(info.accountName);
+        setDepositSupport(info.supportUsername);
+        setDepositUpdatedAt(info.updatedAt ?? null);
+      } catch (err) {
+        const message = errorText(err, "Could not load deposit info.");
+        setDepositError(message);
+        if (silent) store.showToast(message, "error");
+      } finally {
+        setDepositLoading(false);
+      }
+    },
+    [api, store],
+  );
+
   useEffect(() => {
     void loadPayments();
   }, [loadPayments]);
@@ -131,10 +162,56 @@ export function AdminScreen({ api }: { api: AdminApi }) {
     void loadAudit();
   }, [loadAudit]);
 
+  useEffect(() => {
+    void loadDepositInfo();
+  }, [loadDepositInfo]);
+
   const refreshAll = (): void => {
     haptic("light");
     void loadPayments(true);
     void loadAudit();
+    void loadDepositInfo(true);
+  };
+
+  const submitDepositInfo = async (event: FormEvent): Promise<void> => {
+    event.preventDefault();
+    if (depositSaving) return;
+    const accountPhone = depositPhone.trim();
+    const accountName = depositName.trim();
+    const supportUsername = depositSupport
+      .trim()
+      .replace(/^(?:https?:\/\/)?(?:t\.me|telegram\.me)\//i, "")
+      .replace(/^@+/, "")
+      .replace(/\/+$/, "");
+    if (!/^[+\d][\d\s-]*$/.test(accountPhone) || accountPhone.replace(/\D/g, "").length < 7) {
+      store.showToast("Enter a valid deposit phone number like 09xxxxxxxx.", "error");
+      return;
+    }
+    if (!accountName) {
+      store.showToast("Enter the deposit account name.", "error");
+      return;
+    }
+    if (!/^[A-Za-z0-9_]{3,32}$/.test(supportUsername)) {
+      store.showToast("Enter a valid Telegram support username (letters, numbers, underscores).", "error");
+      return;
+    }
+    setDepositSaving(true);
+    try {
+      const saved = await api.updateDepositInfo({ accountPhone, accountName, supportUsername });
+      setDepositPhone(saved.accountPhone);
+      setDepositName(saved.accountName);
+      setDepositSupport(saved.supportUsername);
+      setDepositUpdatedAt(saved.updatedAt ?? null);
+      setDepositError("");
+      haptic("success");
+      store.showToast("Deposit info updated. The bot will show these details to players.", "success");
+      void loadAudit();
+    } catch (err) {
+      haptic("error");
+      store.showToast(errorText(err, "Could not save deposit info."), "error");
+    } finally {
+      setDepositSaving(false);
+    }
   };
 
   const approve = async (req: AdminPaymentRequestView): Promise<void> => {
@@ -236,11 +313,41 @@ export function AdminScreen({ api }: { api: AdminApi }) {
           aria-label="Refresh admin data"
           className="flex items-center gap-1 rounded-full glass px-3 py-2 text-[11px] font-extrabold text-amber-200 transition active:scale-95"
         >
-          <IconRefresh width={13} height={13} className={loading || auditLoading ? "animate-spin" : ""} />
+          <IconRefresh width={13} height={13} className={loading || auditLoading || depositLoading ? "animate-spin" : ""} />
           Refresh
         </button>
       </header>
 
+      <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-2xl glass p-1" role="tablist" aria-label="Admin sections">
+        {(
+          [
+            { key: "payments", label: "Payments" },
+            { key: "deposit", label: "Edit Deposit Info" },
+          ] as const
+        ).map((item) => {
+          const active = tab === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                haptic("select");
+                setTab(item.key);
+              }}
+              className={`rounded-xl py-2 text-[11px] font-extrabold transition active:scale-95 ${
+                active ? "bg-gradient-to-r from-amber-300 to-orange-400 text-[#2a1600]" : "text-white/50"
+              }`}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === "payments" ? (
+        <>
       {/* Payment requests */}
       <section className="mt-4">
         <div className="flex items-center justify-between px-1">
@@ -488,6 +595,90 @@ export function AdminScreen({ api }: { api: AdminApi }) {
       <p className="mt-4 text-center text-[10px] leading-relaxed text-white/30">
         Admin tools are visible only to accounts listed in ADMIN_TELEGRAM_IDS. All actions are logged.
       </p>
+        </>
+      ) : (
+        <section className="mt-4">
+          <h2 className="px-1 text-xs font-extrabold uppercase tracking-wider text-white/55">Edit Deposit Info</h2>
+          {depositLoading ? (
+            <p className="mt-2 rounded-2xl glass px-4 py-6 text-center text-xs font-medium text-white/40">
+              Loading deposit info…
+            </p>
+          ) : depositError ? (
+            <div className="mt-2 space-y-2">
+              <p className="rounded-2xl border border-rose-300/25 bg-rose-500/10 px-4 py-4 text-center text-xs font-bold text-rose-200">
+                {depositError}
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadDepositInfo()}
+                className="w-full rounded-2xl glass py-2.5 text-xs font-extrabold text-white/70 transition active:scale-[0.98]"
+              >
+                Try again
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={(event) => void submitDepositInfo(event)} className="mt-2 space-y-2 rounded-3xl glass p-3.5">
+              <p className="text-[10px] font-bold leading-relaxed text-amber-200/75">
+                Shown by the bot after a player chooses Telebirr for a deposit.
+              </p>
+              <label className="block space-y-1">
+                <span className="px-1 text-[10px] font-extrabold uppercase tracking-wide text-white/45">
+                  Deposit account phone
+                </span>
+                <input
+                  value={depositPhone}
+                  onChange={(event) => setDepositPhone(event.target.value)}
+                  maxLength={40}
+                  inputMode="tel"
+                  placeholder="09xxxxxxxx"
+                  className={INPUT_CLASS}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="px-1 text-[10px] font-extrabold uppercase tracking-wide text-white/45">
+                  Deposit account name
+                </span>
+                <input
+                  value={depositName}
+                  onChange={(event) => setDepositName(event.target.value)}
+                  maxLength={80}
+                  placeholder="Account holder name"
+                  className={INPUT_CLASS}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="px-1 text-[10px] font-extrabold uppercase tracking-wide text-white/45">
+                  Support username
+                </span>
+                <input
+                  value={depositSupport}
+                  onChange={(event) => setDepositSupport(event.target.value)}
+                  maxLength={80}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  placeholder="MARIAM_6921"
+                  className={INPUT_CLASS}
+                />
+              </label>
+              <p className="px-1 text-[10px] leading-relaxed text-white/35">
+                Telegram username only (without @ or link). Players will see it as the contact for payment problems.
+              </p>
+              {depositUpdatedAt && (
+                <p className="px-1 text-[10px] font-medium text-white/35">
+                  Last updated: {timeLabel(depositUpdatedAt)}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={depositSaving}
+                className="w-full rounded-2xl bg-gradient-to-r from-amber-300 to-orange-400 py-3 text-xs font-extrabold text-[#2a1600] shadow-lg shadow-orange-900/30 transition active:scale-[0.98] disabled:opacity-50"
+              >
+                {depositSaving ? "Saving…" : "Save deposit info"}
+              </button>
+            </form>
+          )}
+        </section>
+      )}
     </div>
   );
 }

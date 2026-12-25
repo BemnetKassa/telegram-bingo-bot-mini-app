@@ -43,6 +43,16 @@ export interface BotProfile {
   entries?: BotLedgerEntry[];
 }
 
+export interface BotDepositInfo {
+  accountPhone: string;
+  accountName: string;
+  supportUsername: string;
+}
+
+export function fetchDepositInfo(config: BotConfig): Promise<BotDepositInfo> {
+  return call<BotDepositInfo>(config, "/api/bot/deposit-info");
+}
+
 export interface BotPaymentRequest {
   id: string;
   kind: "deposit" | "withdrawal";

@@ -232,12 +232,26 @@ ALTER TABLE ledger_entries ADD COLUMN IF NOT EXISTS wallet_kind TEXT NOT NULL DE
 CREATE INDEX IF NOT EXISTS ledger_wallet_kind_created_idx ON ledger_entries (wallet_id, wallet_kind, created_at DESC);
 `;
 
+const DEPOSIT_INFO_SQL = `
+-- Admin-editable Telebirr deposit details shown by the bot. Singleton row (id = 1);
+-- until an admin saves, the API falls back to env/built-in defaults.
+CREATE TABLE IF NOT EXISTS deposit_info (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  account_phone TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  support_username TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by UUID REFERENCES users(id) ON DELETE SET NULL
+);
+`;
+
 export const migrations: Migration[] = [
   { id: "001_init", sql: INIT_SQL },
   { id: "002_phone_and_payments", sql: PAYMENTS_SQL },
   { id: "003_bingo433", sql: BINGO433_SQL },
   { id: "004_bingo433_rules", sql: BINGO433_RULES_SQL },
   { id: "005_play_and_main_wallets", sql: PLAY_AND_MAIN_WALLETS_SQL },
+  { id: "006_deposit_info", sql: DEPOSIT_INFO_SQL },
 ];
 
 export async function migrate(db: Db): Promise<void> {

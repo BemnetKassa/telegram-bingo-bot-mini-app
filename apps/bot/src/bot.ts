@@ -7,10 +7,12 @@ import {
   adminListPending,
   adminReject,
   createPaymentRequest,
+  fetchDepositInfo,
   fetchProfile,
   registerPhone,
   registerUser,
   saveLanguage,
+  type BotDepositInfo,
   type BotPaymentRequest,
   type BotProfile,
 } from "./api";
@@ -199,6 +201,15 @@ export function createBot(config: BotConfig): Telegraf {
       return await fetchProfile(config, telegramId);
     } catch (err) {
       console.warn("[bot] profile lookup failed", err);
+      return null;
+    }
+  };
+
+  const depositInfoFor = async (): Promise<BotDepositInfo | null> => {
+    try {
+      return await fetchDepositInfo(config);
+    } catch (err) {
+      console.warn("[bot] deposit info lookup failed", err);
       return null;
     }
   };
@@ -411,14 +422,30 @@ export function createBot(config: BotConfig): Telegraf {
       return;
     }
     const method = "telebirr" as const;
-    const account = config.telebirrNumber;
     const methodLabel = m.methodLabels[method];
+    const info = await depositInfoFor();
+    // Admin-edited values from the API win; env values keep the bot working until then.
+    const account = (info?.accountPhone ?? "").trim() || config.telebirrNumber || "";
+    const accountName = (info?.accountName ?? "").trim() || "JAH BINGO";
+    const supportUsername = (
+      (info?.supportUsername ?? "").trim() ||
+      config.adminUsername ||
+      config.supportContact?.replace(/^@+/, "") ||
+      config.botUsername ||
+      ""
+    )
+      .replace(/^@+/, "")
+      .trim();
     if (!account) {
       await ctx.reply(m.depositNoAccount(methodLabel), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
       return;
     }
     pending.set(from.id, { kind: "deposit_amount", method, at: Date.now() });
-    await ctx.reply(m.depositAccount(methodLabel, account), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+    await ctx.reply(
+      m.depositAccount(escapeHtml(account), escapeHtml(accountName), escapeHtml(supportUsername)),
+      { parse_mode: "HTML", ...backToMenuKeyboard(m) },
+    );
+    await ctx.reply(m.depositAskAmount, { parse_mode: "HTML" });
   });
 
   // ------------------------------------------------------- menu: withdraw

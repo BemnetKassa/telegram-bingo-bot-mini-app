@@ -12,6 +12,7 @@ import { listBingoHistory } from "./services/bingoHistory";
 import { loginOrRegister } from "./services/users";
 import { getWallet, listLedger } from "./services/wallet";
 import { adminAdjustBalance } from "./services/admin";
+import { getDepositInfo, updateDepositInfo } from "./services/depositInfo";
 import { notifyPaymentDecision } from "./services/notifications";
 import { getLeaderboard, getUserHistory } from "./services/stats";
 import {
@@ -331,6 +332,11 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
     });
   });
 
+  // Deposit account details the bot shows after a player picks Telebirr.
+  router.get("/bot/deposit-info", authLimiter, requireBotToken, async (_req, res) => {
+    res.json(await getDepositInfo(db, config));
+  });
+
   // Phone-only registration (players register from the bot with an Ethiopian mobile number).
   router.post("/bot/register-phone", authLimiter, requireBotToken, async (req, res) => {
     const body = parse(
@@ -585,6 +591,39 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
       });
     }
     res.json({ request: reviewed });
+  });
+
+  // Admin-editable deposit account details (shown by the bot for Telebirr deposits).
+  const depositInfoSchema = z.object({
+    accountPhone: z.string().min(1).max(40),
+    accountName: z.string().min(1).max(120),
+    supportUsername: z.string().min(1).max(120),
+  });
+
+  router.get("/admin/deposit-info", requireAuth, async (_req, res) => {
+    requireAdminSession(res);
+    res.json(await getDepositInfo(db, config));
+  });
+
+  router.put("/admin/deposit-info", requireAuth, actionLimiter, async (req, res) => {
+    const session = requireAdminSession(res);
+    const body = parse(depositInfoSchema, req.body);
+    const info = await updateDepositInfo(db, session.id, body);
+    await db.query(
+      `INSERT INTO admin_audit_logs (id, admin_user_id, action, target_user_id, payload, created_at)
+       VALUES ($1, $2, 'deposit_info_update', NULL, $3, $4)`,
+      [
+        randomUUID(),
+        session.id,
+        JSON.stringify({
+          accountPhone: info.accountPhone,
+          accountName: info.accountName,
+          supportUsername: info.supportUsername,
+        }),
+        new Date(),
+      ],
+    );
+    res.json(info);
   });
 
   return router;

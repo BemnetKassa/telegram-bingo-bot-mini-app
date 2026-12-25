@@ -56,7 +56,7 @@ export interface BotMessages {
   depositTitle: string;
   depositChoose: string;
   methodLabels: { telebirr: string; cbebirr: string; manual: string };
-  depositAccount: (methodLabel: string, account: string) => string;
+  depositAccount: (phone: string, accountName: string, supportUsername: string) => string;
   depositNoAccount: (methodLabel: string) => string;
   depositAskAmount: string;
   amountInvalid: string;
@@ -206,14 +206,15 @@ const en: BotMessages = {
   depositTitle: "💳 <b>Deposit via Telebirr</b>",
   depositChoose: "Deposit via Telebirr:",
   methodLabels: { telebirr: "Telebirr", cbebirr: "CBE Birr", manual: "Manual" },
-  depositAccount: (methodLabel, account) =>
+  depositAccount: (phone, accountName, supportUsername) =>
     [
-      `💳 <b>Deposit via ${methodLabel}</b>`,
+      "የሚያጋጥማቹ የክፍያ ችግር:",
+      `@${supportUsername} (https://t.me/${supportUsername}) ላይ ፃፉልን。`,
+      "ከታች ባለው የቴሌብር አካውንት ከ 10 ብር ጀምሮ ያስገቡ",
+      `Phone: ${phone}`,
+      `Name: ${accountName}`,
       "",
-      `Send your money to this ${methodLabel} account:`,
-      `<code>${account}</code>`,
-      "",
-      "Then type the amount you sent (in ETB) in your next message. An admin will confirm it and credit your Play Wallet.",
+      "የከፈሉበትን አጭር የጹሁፍ መልዕክት(message) copy በማድረግ እዚ ላይ Past አድርገው ያስገቡና ይላኩት👇👇👇",
     ].join("\n"),
   depositNoAccount: (methodLabel) => `⚠️ The demo ${methodLabel} account is not configured yet. Please contact support.`,
   depositAskAmount: "💵 Type the amount you sent in Birr (whole number):",
@@ -387,14 +388,15 @@ const am: BotMessages = {
   depositTitle: "💳 <b>በቴሌብር ገንዘብ ማስገባት</b>",
   depositChoose: "በቴሌብር ገንዘብ ያስገቡ፦",
   methodLabels: { telebirr: "ቴሌብር", cbebirr: "ሲቢኢ ብር", manual: "በእጅ" },
-  depositAccount: (methodLabel, account) =>
+  depositAccount: (phone, accountName, supportUsername) =>
     [
-      `💳 <b>በ${methodLabel} ገንዘብ ማስገባት</b>`,
+      "የሚያጋጥማቹ የክፍያ ችግር:",
+      `@${supportUsername} (https://t.me/${supportUsername}) ላይ ፃፉልን。`,
+      "ከታች ባለው የቴሌብር አካውንት ከ 10 ብር ጀምሮ ያስገቡ",
+      `Phone: ${phone}`,
+      `Name: ${accountName}`,
       "",
-      `በዚህ የ${methodLabel} አካውንት ገንዘብ ያስተላልፉ፦`,
-      `<code>${account}</code>`,
-      "",
-      "ከዚያ ያስተላለፉትን መጠን (በብር) በሚቀጥለው መልእክት ይጻፉ። አስተዳዳሪው ካረጋገጠ በኋላ ወደ መጫወቻ ቦርሳዎ ይጨመራል።",
+      "የከፈሉበትን አጭር የጹሁፍ መልዕክት(message) copy በማድረግ እዚ ላይ Past አድርገው ያስገቡና ይላኩት👇👇👇",
     ].join("\n"),
   depositNoAccount: (methodLabel) => `⚠️ የ${methodLabel} ዴሞ አካውንት ገና አልተዋቀረም። እባክዎ ድጋፍን ያግኙ።`,
   depositAskAmount: "💵 ያስተላለፉትን መጠን በብር (ሙሉ ቁጥር) ይጻፉ፦",

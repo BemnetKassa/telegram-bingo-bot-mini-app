@@ -21,6 +21,10 @@ const envSchema = z.object({
   JWT_TTL_SECONDS: z.coerce.number().int().positive().default(60 * 60 * 24 * 7),
   TELEGRAM_INITDATA_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(86400),
   ADMIN_TELEGRAM_IDS: z.string().default(""),
+  // Fallback values for the admin-editable deposit info until an admin saves it.
+  TELEBIRR_NUMBER: optionalString,
+  DEPOSIT_ACCOUNT_NAME: optionalString,
+  ADMIN_USERNAME: optionalString,
   STARTING_GRANT: z.coerce.number().int().nonnegative().default(10),
   REFERRAL_BONUS: z.coerce.number().int().nonnegative().default(100),
   MIN_GAMES_FOR_WITHDRAW: z.coerce.number().int().nonnegative().default(10),
@@ -49,6 +53,9 @@ export interface AppConfig {
   jwtTtlSeconds: number;
   initDataMaxAgeSeconds: number;
   adminIds: number[];
+  telebirrNumber?: string;
+  depositAccountName?: string;
+  adminUsername?: string;
   startingGrant: number;
   referralBonus: number;
   minGamesForWithdraw: number;
@@ -89,6 +96,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     jwtTtlSeconds: e.JWT_TTL_SECONDS,
     initDataMaxAgeSeconds: e.TELEGRAM_INITDATA_MAX_AGE_SECONDS,
     adminIds: e.ADMIN_TELEGRAM_IDS.split(",").map((s) => s.trim()).filter(Boolean).map(Number).filter((n) => Number.isFinite(n)),
+    telebirrNumber: e.TELEBIRR_NUMBER?.trim() || undefined,
+    depositAccountName: e.DEPOSIT_ACCOUNT_NAME?.trim() || undefined,
+    adminUsername: e.ADMIN_USERNAME?.trim().replace(/^@+/, "") || undefined,
     startingGrant: e.STARTING_GRANT,
     referralBonus: e.REFERRAL_BONUS,
     minGamesForWithdraw: e.MIN_GAMES_FOR_WITHDRAW,
