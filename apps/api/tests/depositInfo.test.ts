@@ -149,4 +149,23 @@ describe("admin-editable deposit info", () => {
       supportUsername: "MARIAM_6921",
     });
   });
+
+  it("saves phone and account name without requiring a support username", async () => {
+    const saved = await request(instance.app)
+      .put("/api/admin/deposit-info")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ accountPhone: "0933445566", accountName: "JAH BINGO PLC" });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({
+      accountPhone: "0933445566",
+      accountName: "JAH BINGO PLC",
+      supportUsername: "MARIAM_6921",
+    });
+
+    const bot = await request(instance.app).get("/api/bot/deposit-info").set(botHeader);
+    expect(bot.body).toMatchObject({
+      accountPhone: "0933445566",
+      accountName: "JAH BINGO PLC",
+    });
+  });
 });

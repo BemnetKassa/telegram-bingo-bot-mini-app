@@ -442,24 +442,15 @@ export function createBot(config: BotConfig): Telegraf {
     // Admin-edited values from the API win; env values keep the bot working until then.
     const account = (info?.accountPhone ?? "").trim() || config.telebirrNumber || "";
     const accountName = (info?.accountName ?? "").trim() || "JAH BINGO";
-    const supportUsername = (
-      (info?.supportUsername ?? "").trim() ||
-      config.adminUsername ||
-      config.supportContact?.replace(/^@+/, "") ||
-      config.botUsername ||
-      ""
-    )
-      .replace(/^@+/, "")
-      .trim();
     if (!account) {
       await ctx.reply(m.depositNoAccount(methodLabel), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
       return;
     }
     pending.set(from.id, { kind: "deposit_amount", method, at: Date.now() });
-    await ctx.reply(
-      m.depositAccount(escapeHtml(account), escapeHtml(accountName), escapeHtml(supportUsername)),
-      { parse_mode: "HTML", ...backToMenuKeyboard(m) },
-    );
+    await ctx.reply(m.depositAccount(escapeHtml(account), escapeHtml(accountName)), {
+      parse_mode: "HTML",
+      ...backToMenuKeyboard(m),
+    });
   });
 
   // ------------------------------------------------------- menu: withdraw

@@ -14,7 +14,8 @@ export interface DepositInfoView {
 export interface DepositInfoInput {
   accountPhone: string;
   accountName: string;
-  supportUsername: string;
+  /** Optional: kept for backward compatibility; the bot no longer shows it. */
+  supportUsername?: string;
 }
 
 interface DepositInfoRow {
@@ -96,7 +97,13 @@ export async function getDepositInfo(db: Db, config: AppConfig): Promise<Deposit
 export async function updateDepositInfo(db: Db, adminUserId: string, input: DepositInfoInput): Promise<DepositInfoView> {
   const accountPhone = normalizeDepositPhone(input.accountPhone);
   const accountName = normalizeAccountName(input.accountName);
-  const supportUsername = normalizeSupportUsername(input.supportUsername);
+  const existing = await db.query<{ support_username: string }>(
+    "SELECT support_username FROM deposit_info WHERE id = 1",
+  );
+  const supportUsername =
+    input.supportUsername !== undefined
+      ? normalizeSupportUsername(input.supportUsername)
+      : existing.rows[0]?.support_username ?? "";
   const res = await db.query<DepositInfoRow>(
     `INSERT INTO deposit_info (id, account_phone, account_name, support_username, updated_at, updated_by)
      VALUES (1, $1, $2, $3, $4, $5)

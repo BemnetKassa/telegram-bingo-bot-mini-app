@@ -98,7 +98,6 @@ export function AdminScreen({ api }: { api: AdminApi }) {
   const [tab, setTab] = useState<"payments" | "deposit">("payments");
   const [depositPhone, setDepositPhone] = useState("");
   const [depositName, setDepositName] = useState("");
-  const [depositSupport, setDepositSupport] = useState("");
   const [depositUpdatedAt, setDepositUpdatedAt] = useState<string | null>(null);
   const [depositLoading, setDepositLoading] = useState(true);
   const [depositError, setDepositError] = useState("");
@@ -141,7 +140,6 @@ export function AdminScreen({ api }: { api: AdminApi }) {
         const info = await api.depositInfo();
         setDepositPhone(info.accountPhone);
         setDepositName(info.accountName);
-        setDepositSupport(info.supportUsername);
         setDepositUpdatedAt(info.updatedAt ?? null);
       } catch (err) {
         const message = errorText(err, "Could not load deposit info.");
@@ -178,11 +176,6 @@ export function AdminScreen({ api }: { api: AdminApi }) {
     if (depositSaving) return;
     const accountPhone = depositPhone.trim();
     const accountName = depositName.trim();
-    const supportUsername = depositSupport
-      .trim()
-      .replace(/^(?:https?:\/\/)?(?:t\.me|telegram\.me)\//i, "")
-      .replace(/^@+/, "")
-      .replace(/\/+$/, "");
     if (!/^[+\d][\d\s-]*$/.test(accountPhone) || accountPhone.replace(/\D/g, "").length < 7) {
       store.showToast("Enter a valid deposit phone number like 09xxxxxxxx.", "error");
       return;
@@ -191,16 +184,11 @@ export function AdminScreen({ api }: { api: AdminApi }) {
       store.showToast("Enter the deposit account name.", "error");
       return;
     }
-    if (!/^[A-Za-z0-9_]{3,32}$/.test(supportUsername)) {
-      store.showToast("Enter a valid Telegram support username (letters, numbers, underscores).", "error");
-      return;
-    }
     setDepositSaving(true);
     try {
-      const saved = await api.updateDepositInfo({ accountPhone, accountName, supportUsername });
+      const saved = await api.updateDepositInfo({ accountPhone, accountName });
       setDepositPhone(saved.accountPhone);
       setDepositName(saved.accountName);
-      setDepositSupport(saved.supportUsername);
       setDepositUpdatedAt(saved.updatedAt ?? null);
       setDepositError("");
       haptic("success");
@@ -646,23 +634,6 @@ export function AdminScreen({ api }: { api: AdminApi }) {
                   className={INPUT_CLASS}
                 />
               </label>
-              <label className="block space-y-1">
-                <span className="px-1 text-[10px] font-extrabold uppercase tracking-wide text-white/45">
-                  Support username
-                </span>
-                <input
-                  value={depositSupport}
-                  onChange={(event) => setDepositSupport(event.target.value)}
-                  maxLength={80}
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  placeholder="MARIAM_6921"
-                  className={INPUT_CLASS}
-                />
-              </label>
-              <p className="px-1 text-[10px] leading-relaxed text-white/35">
-                Telegram username only (without @ or link). Players will see it as the contact for payment problems.
-              </p>
               {depositUpdatedAt && (
                 <p className="px-1 text-[10px] font-medium text-white/35">
                   Last updated: {timeLabel(depositUpdatedAt)}

@@ -597,7 +597,8 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
   const depositInfoSchema = z.object({
     accountPhone: z.string().min(1).max(40),
     accountName: z.string().min(1).max(120),
-    supportUsername: z.string().min(1).max(120),
+    // Legacy optional field; the admin UI and bot no longer use it.
+    supportUsername: z.string().min(1).max(120).optional(),
   });
 
   router.get("/admin/deposit-info", requireAuth, async (_req, res) => {

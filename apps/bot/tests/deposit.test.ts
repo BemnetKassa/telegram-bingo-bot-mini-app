@@ -220,7 +220,8 @@ describe("bot Telebirr deposit instructions", () => {
   it("shows the admin-configured Telebirr account details in the Amharic instruction message", async () => {
     const instructions = await openDeposit();
     expect(instructions).toContain("የሚያጋጥማቹ የክፍያ ችግር:");
-    expect(instructions).toContain("@MARIAM_6921 (https://t.me/MARIAM_6921) ላይ ፃፉልን。");
+    expect(instructions).not.toContain("t.me/");
+    expect(instructions).not.toContain("@MARIAM_6921");
     expect(instructions).toContain("ከታች ባለው የቴሌብር አካውንት ከ 10 ብር ጀምሮ ያስገቡ");
     expect(instructions).toContain("Phone: 0922334455");
     expect(instructions).toContain("Name: Mariam Store");
@@ -275,7 +276,8 @@ describe("bot Telebirr deposit instructions", () => {
     const instructions = await openDeposit();
     expect(instructions).toContain("Phone: 0912345678");
     expect(instructions).toContain("Name: JAH BINGO");
-    expect(instructions).toContain("@FallbackAdmin (https://t.me/FallbackAdmin) ላይ ፃፉልን。");
+    expect(instructions).not.toContain("FallbackAdmin");
+    expect(instructions).not.toContain("t.me/");
 
     apiCalls.length = 0;
     await sendText("25");
