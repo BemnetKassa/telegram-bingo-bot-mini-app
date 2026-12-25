@@ -68,7 +68,10 @@ export interface BotMessages {
   withdrawTelebirrButton: string;
   withdrawCancelButton: string;
   withdrawConfirmButton: string;
-  withdrawAskPhone: string;
+  withdrawAskAmount: (available: number) => string;
+  withdrawAmountInvalid: string;
+  withdrawAmountTooHigh: (available: number) => string;
+  withdrawAskPhone: (amount: number) => string;
   withdrawPhoneInvalid: string;
   withdrawConfirm: (amount: number, phone: string) => string;
   withdrawCancelled: string;
@@ -224,7 +227,20 @@ const en: BotMessages = {
   withdrawTelebirrButton: "📱 Telebirr",
   withdrawCancelButton: "❌ Cancel",
   withdrawConfirmButton: "✅ Confirm Withdrawal",
-  withdrawAskPhone: "📱 Please enter the Telebirr phone number where you want to receive your withdrawal.",
+  withdrawAskAmount: (available) =>
+    [
+      "💵 <b>Withdrawal amount</b>",
+      "",
+      "Enter how much you want to withdraw in ETB (whole number).",
+      `Available Main Wallet balance: <b>${available.toLocaleString("en-US")}</b> ETB`,
+      "",
+      "<i>Only your Main Wallet can be withdrawn. Play Wallet balance stays for game entries.</i>",
+    ].join("\n"),
+  withdrawAmountInvalid: "⚠️ Enter a valid whole ETB amount.",
+  withdrawAmountTooHigh: (available) =>
+    `⚠️ You can withdraw at most <b>${available.toLocaleString("en-US")}</b> ETB from your Main Wallet.`,
+  withdrawAskPhone: (amount) =>
+    `📱 Enter the Telebirr phone number where you want to receive your ${amount.toLocaleString("en-US")} ETB withdrawal.`,
   withdrawPhoneInvalid: "⚠️ Enter a valid Telebirr phone number like 09xxxxxxxx.",
   withdrawConfirm: (amount, phone) =>
     [
@@ -392,7 +408,20 @@ const am: BotMessages = {
   withdrawTelebirrButton: "📱 ቴሌብር",
   withdrawCancelButton: "❌ ሰርዝ",
   withdrawConfirmButton: "✅ ማውጣቱን አረጋግጥ",
-  withdrawAskPhone: "📱 ገንዘብዎን ለመቀበል የሚፈልጉትን የቴሌብር ስልክ ቁጥር ያስገቡ።",
+  withdrawAskAmount: (available) =>
+    [
+      "💵 <b>የማውጣት መጠን</b>",
+      "",
+      "ምን ያህል ብር ማውጣት እንደሚፈልጉ ይጻፉ (ሙሉ ቁጥር)።",
+      `ሊወጣ የሚችል የዋና ቦርሳ ቀሪ: <b>${available.toLocaleString("en-US")}</b> ብር`,
+      "",
+      "<i>የሚወጣው ከዋና ቦርሳ ብቻ ነው። የመጫወቻ ቦርሳ ለጨዋታ መግቢያ ይቀራል።</i>",
+    ].join("\n"),
+  withdrawAmountInvalid: "⚠️ ትክክለኛ ሙሉ የብር መጠን ያስገቡ።",
+  withdrawAmountTooHigh: (available) =>
+    `⚠️ ከዋና ቦርሳዎ ቢበዛ <b>${available.toLocaleString("en-US")}</b> ብር ብቻ ማውጣት ይችላሉ።`,
+  withdrawAskPhone: (amount) =>
+    `📱 የ${amount.toLocaleString("en-US")} ብር ለመቀበል የሚፈልጉትን የቴሌብር ስልክ ቁጥር ያስገቡ።`,
   withdrawPhoneInvalid: "⚠️ ትክክለኛ የቴሌብር ስልክ ቁጥር ያስገቡ (ለምሳሌ 09xxxxxxxx)።",
   withdrawConfirm: (amount, phone) =>
     [

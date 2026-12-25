@@ -178,7 +178,8 @@ const SUPPORT_PENDING_TTL_MS = 30 * 60 * 1000;
 type PendingAction =
   | { kind: "register"; at: number }
   | { kind: "deposit_amount"; method: "telebirr"; at: number }
-  | { kind: "withdraw_phone"; at: number }
+  | { kind: "withdraw_amount"; at: number }
+  | { kind: "withdraw_phone"; amount: number; at: number }
   | { kind: "withdraw_confirm"; amount: number; phone: string; enteredPhone: string; at: number };
 
 function isFresh(at: number, ttl = PENDING_TTL_MS): boolean {
@@ -465,13 +466,14 @@ export function createBot(config: BotConfig): Telegraf {
       await ctx.reply(m.withdrawLocked(played, min), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
       return;
     }
-    if ((profile.mainBalance ?? 0) <= 0) {
+    const available = Math.floor(profile.mainBalance ?? 0);
+    if (available <= 0) {
       await ctx.reply(m.withdrawNotEnough, { parse_mode: "HTML", ...backToMenuKeyboard(m) });
       return;
     }
-    pending.set(from.id, { kind: "withdraw_phone", at: Date.now() });
+    pending.set(from.id, { kind: "withdraw_amount", at: Date.now() });
     await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => undefined);
-    await ctx.reply(m.withdrawAskPhone, { parse_mode: "HTML" });
+    await ctx.reply(m.withdrawAskAmount(available), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
   });
 
   bot.action("withdraw:cancel", async (ctx) => {
@@ -857,6 +859,55 @@ export function createBot(config: BotConfig): Telegraf {
         return;
       }
 
+      if (action.kind === "withdraw_amount") {
+        const amount = parseWholeAmount(text);
+        if (amount === null) {
+          await ctx.reply(m.withdrawAmountInvalid, { parse_mode: "HTML" });
+          return;
+        }
+        try {
+          const profile = await fetchProfile(config, from.id);
+          if (!profile.found || !profile.registered) {
+            pending.delete(from.id);
+            await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
+            return;
+          }
+          const userMessages = messages[profile.language ?? detectLang(from.language_code)];
+          const played = profile.gamesPlayed ?? 0;
+          const min = profile.minGamesForWithdraw ?? 10;
+          if (played < min) {
+            pending.delete(from.id);
+            await ctx.reply(userMessages.withdrawLocked(played, min), {
+              parse_mode: "HTML",
+              ...backToMenuKeyboard(userMessages),
+            });
+            return;
+          }
+          // Withdrawals are paid from the Main Wallet only.
+          const available = Math.floor(profile.mainBalance ?? 0);
+          if (available <= 0) {
+            pending.delete(from.id);
+            await ctx.reply(userMessages.withdrawNotEnough, {
+              parse_mode: "HTML",
+              ...backToMenuKeyboard(userMessages),
+            });
+            return;
+          }
+          if (amount > available) {
+            await ctx.reply(userMessages.withdrawAmountTooHigh(available), { parse_mode: "HTML" });
+            return;
+          }
+          pending.set(from.id, { kind: "withdraw_phone", amount, at: Date.now() });
+          await ctx.reply(userMessages.withdrawAskPhone(amount), {
+            parse_mode: "HTML",
+            ...backToMenuKeyboard(userMessages),
+          });
+        } catch (err) {
+          await replyError(ctx, m, err);
+        }
+        return;
+      }
+
       if (action.kind === "withdraw_phone") {
         const phone = normalizePhoneInput(text);
         if (!phone) {
@@ -870,30 +921,45 @@ export function createBot(config: BotConfig): Telegraf {
             await ctx.reply(m.notRegistered, { parse_mode: "HTML", ...registerOnlyKeyboard(m) });
             return;
           }
+          const userMessages = messages[profile.language ?? detectLang(from.language_code)];
           const played = profile.gamesPlayed ?? 0;
           const min = profile.minGamesForWithdraw ?? 10;
           if (played < min) {
             pending.delete(from.id);
-            await ctx.reply(m.withdrawLocked(played, min), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+            await ctx.reply(userMessages.withdrawLocked(played, min), {
+              parse_mode: "HTML",
+              ...backToMenuKeyboard(userMessages),
+            });
             return;
           }
           // Withdrawals are paid from the Main Wallet only.
-          const amount = Math.floor(profile.mainBalance ?? 0);
-          if (amount <= 0) {
+          const available = Math.floor(profile.mainBalance ?? 0);
+          if (available <= 0) {
             pending.delete(from.id);
-            await ctx.reply(m.withdrawNotEnough, { parse_mode: "HTML", ...backToMenuKeyboard(m) });
+            await ctx.reply(userMessages.withdrawNotEnough, {
+              parse_mode: "HTML",
+              ...backToMenuKeyboard(userMessages),
+            });
+            return;
+          }
+          // The Main Wallet balance could have changed while the player was typing.
+          if (action.amount > available) {
+            pending.delete(from.id);
+            await ctx.reply(userMessages.withdrawAmountTooHigh(available), {
+              parse_mode: "HTML",
+              ...backToMenuKeyboard(userMessages),
+            });
             return;
           }
           const enteredPhone = text.trim();
           pending.set(from.id, {
             kind: "withdraw_confirm",
-            amount,
+            amount: action.amount,
             phone,
             enteredPhone,
             at: Date.now(),
           });
-          const userMessages = messages[profile.language ?? detectLang(from.language_code)];
-          await ctx.reply(userMessages.withdrawConfirm(amount, escapeHtml(enteredPhone)), {
+          await ctx.reply(userMessages.withdrawConfirm(action.amount, escapeHtml(enteredPhone)), {
             parse_mode: "HTML",
             ...withdrawConfirmKeyboard(userMessages),
           });
@@ -904,8 +970,11 @@ export function createBot(config: BotConfig): Telegraf {
       }
 
       if (action.kind === "withdraw_confirm") {
-        // A confirmation can only be submitted through its buttons.
-        await ctx.reply(m.withdrawAskPhone, { parse_mode: "HTML" });
+        // Resend the confirmation; it can only be submitted through its buttons.
+        await ctx.reply(m.withdrawConfirm(action.amount, escapeHtml(action.enteredPhone)), {
+          parse_mode: "HTML",
+          ...withdrawConfirmKeyboard(m),
+        });
         return;
       }
     }
