@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Markup, Telegraf, type Context } from "telegraf";
 import type { BotConfig } from "./config";
 import { detectLang, messages, type BotLang, type BotMessages } from "./messages";
@@ -100,6 +101,10 @@ function truncateText(text: string, max: number): string {
 function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
+
+// Welcome logo bundled with the bot (apps/bot/assets/bingoLogo.jpeg). Resolved from
+// this module so it works in both dev (src/) and the bundled build (dist/).
+const WELCOME_LOGO = readFileSync(new URL("../assets/bingoLogo.jpeg", import.meta.url));
 
 function webAppKeyboard(label: string, url: string) {
   return Markup.inlineKeyboard([[Markup.button.webApp(label, url)]]);
@@ -292,6 +297,28 @@ export function createBot(config: BotConfig): Telegraf {
     });
   };
 
+  /** /start welcome: the JAH BINGO logo as the photo with the welcome text as caption and the menu below. */
+  const sendWelcomeMenu = async (
+    ctx: Context,
+    m: BotMessages,
+    opts: { withLanguage?: boolean; telegramId?: number } = {},
+  ): Promise<void> => {
+    try {
+      await ctx.replyWithPhoto(
+        { source: WELCOME_LOGO, filename: "bingoLogo.jpeg" },
+        {
+          caption: m.start,
+          parse_mode: "HTML",
+          ...menuKeyboard(m, opts),
+        },
+      );
+    } catch (err) {
+      // Never leave /start without a welcome if Telegram rejects the photo upload.
+      console.warn("[bot] welcome photo failed, sending text instead", err);
+      await sendMenu(ctx, m, opts);
+    }
+  };
+
   /** Confirms phone registration, clears the one-time contact keyboard and restores the inline menu. */
   const confirmRegistered = async (ctx: Context, m: BotMessages, phone: string): Promise<void> => {
     await ctx.reply(m.registerDone(phone), { parse_mode: "HTML", ...Markup.removeKeyboard() });
@@ -372,7 +399,7 @@ export function createBot(config: BotConfig): Telegraf {
 
     const m = messages[lang];
     pending.delete(from?.id ?? 0);
-    await sendMenu(ctx, m, from ? { withLanguage: created, telegramId: from.id } : {});
+    await sendWelcomeMenu(ctx, m, from ? { withLanguage: created, telegramId: from.id } : {});
   });
 
   // -------------------------------------------------------- language switch
