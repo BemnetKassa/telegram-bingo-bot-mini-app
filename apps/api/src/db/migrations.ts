@@ -245,6 +245,12 @@ CREATE TABLE IF NOT EXISTS deposit_info (
 );
 `;
 
+const PAYMENT_MESSAGE_SQL = `
+-- The Telebirr transfer-confirmation message the player pasted in the bot, kept
+-- with the deposit request so admins can verify the transaction before approving.
+ALTER TABLE payment_requests ADD COLUMN IF NOT EXISTS payment_message TEXT;
+`;
+
 export const migrations: Migration[] = [
   { id: "001_init", sql: INIT_SQL },
   { id: "002_phone_and_payments", sql: PAYMENTS_SQL },
@@ -252,6 +258,7 @@ export const migrations: Migration[] = [
   { id: "004_bingo433_rules", sql: BINGO433_RULES_SQL },
   { id: "005_play_and_main_wallets", sql: PLAY_AND_MAIN_WALLETS_SQL },
   { id: "006_deposit_info", sql: DEPOSIT_INFO_SQL },
+  { id: "007_payment_message", sql: PAYMENT_MESSAGE_SQL },
 ];
 
 export async function migrate(db: Db): Promise<void> {

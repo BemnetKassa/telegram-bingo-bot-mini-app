@@ -60,6 +60,8 @@ export interface BotPaymentRequest {
   phone: string;
   amount: number;
   reference: string | null;
+  /** Pasted Telebirr confirmation message attached to a deposit request. */
+  paymentMessage?: string | null;
   status: "pending" | "approved" | "rejected";
   note: string | null;
   createdAt: string;
@@ -144,6 +146,8 @@ export interface PaymentRequestParams {
   amount: number;
   phone?: string;
   reference?: string;
+  /** Full pasted Telebirr transfer-confirmation message for admin verification. */
+  paymentMessage?: string;
 }
 
 export function createPaymentRequest(config: BotConfig, params: PaymentRequestParams): Promise<{ request: BotPaymentRequest }> {

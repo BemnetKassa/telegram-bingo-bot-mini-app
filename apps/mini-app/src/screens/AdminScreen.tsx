@@ -414,6 +414,16 @@ export function AdminScreen({ api }: { api: AdminApi }) {
                         {req.reference ? ` • Ref ${req.reference}` : ""}
                       </p>
                       {req.note && <p className="mt-1 text-[10px] font-medium text-rose-200/80">Note: {req.note}</p>}
+                      {req.paymentMessage && (
+                        <details className="mt-2 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2">
+                          <summary className="cursor-pointer text-[10px] font-extrabold uppercase tracking-wide text-emerald-200/80">
+                            Telebirr confirmation message
+                          </summary>
+                          <p className="mt-1.5 whitespace-pre-wrap break-words text-[10px] leading-relaxed text-white/65">
+                            {req.paymentMessage}
+                          </p>
+                        </details>
+                      )}
                     </div>
                     <p
                       className={`shrink-0 text-base font-black tabular-nums ${

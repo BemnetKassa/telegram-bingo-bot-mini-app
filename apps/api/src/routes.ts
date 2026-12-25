@@ -359,6 +359,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
       amount: z.number().int().positive(),
       phone: z.string().max(20).optional(),
       reference: z.string().max(120).optional(),
+      paymentMessage: z.string().max(4000).optional(),
     })
     .superRefine((value, ctx) => {
       if (value.kind === "deposit" && value.method !== "telebirr") {
@@ -381,6 +382,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
       amount: body.amount,
       phone: body.phone ?? null,
       reference: body.reference ?? null,
+      paymentMessage: body.paymentMessage ?? null,
     });
     res.json({ request });
   });

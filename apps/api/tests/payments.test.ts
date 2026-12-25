@@ -167,6 +167,43 @@ describe("phone registration, deposits and withdrawals", () => {
     expect(audit.rows).toHaveLength(1);
   });
 
+  it("stores the pasted Telebirr confirmation message with the deposit request for admins", async () => {
+    const telegramId = 810011;
+    await registerFromBot(instance, telegramId, "Paster");
+    await registerPhone(instance, telegramId, "0912121212");
+    const paymentMessage = [
+      "Dear Adinech",
+      "You have transferred ETB 1.00 to ABINET mekerya (2519****8695) on 25/12/2026 16:52:45. Your transaction number is DLP759RM4Z.",
+      "The service fee is  ETB 0.87 and  15% VAT on the service fee is ETB 0.13. Your current E-Money Account  balance is ETB 37.53.",
+    ].join("\n");
+
+    const created = await createRequest(instance, {
+      telegramId,
+      kind: "deposit",
+      method: "telebirr",
+      amount: 1,
+      paymentMessage,
+    });
+    expect(created.status).toBe(200);
+    expect(created.body.request).toMatchObject({ amount: 1, paymentMessage, status: "pending" });
+
+    const list = await request(instance.app)
+      .get(`/api/bot/admin/payments?telegramId=${ADMIN_TELEGRAM_ID}&status=pending`)
+      .set(botHeader);
+    expect(list.status).toBe(200);
+    const row = list.body.requests.find((r: { id: string }) => r.id === created.body.request.id);
+    expect(row).toMatchObject({ paymentMessage });
+
+    const tooLong = await createRequest(instance, {
+      telegramId,
+      kind: "deposit",
+      method: "telebirr",
+      amount: 5,
+      paymentMessage: "x".repeat(4001),
+    });
+    expect(tooLong.status).toBe(400);
+  });
+
   it("rejects a request without crediting the wallet", async () => {
     await registerFromBot(instance, 810005, "Rejected");
     await registerPhone(instance, 810005, "0922222222");

@@ -66,6 +66,8 @@ export interface PaymentRequestView {
   phone: string;
   amount: number;
   reference: string | null;
+  /** Pasted Telebirr confirmation message attached to a deposit request. */
+  paymentMessage?: string | null;
   status: "pending" | "approved" | "rejected";
   note: string | null;
   createdAt: string;

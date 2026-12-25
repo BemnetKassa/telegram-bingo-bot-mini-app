@@ -53,17 +53,48 @@ export function parseWholeAmount(raw: string): number | null {
 
 /**
  * Parses the deposit amount either from a plain whole number or from the
- * Telebirr payment message the player copies and pastes into the chat
- * (e.g. "You have successfully transferred 50.00 ETB to ...").
+ * Telebirr payment message the player copies and pastes into the chat.
+ * Telebirr confirmations mention several ETB figures (transferred amount,
+ * service fee, VAT, account balance), so the transferred amount is preferred
+ * and fee/VAT/balance clauses are ignored.
  */
 export function parseDepositAmount(raw: string): number | null {
   const direct = parseWholeAmount(raw);
   if (direct !== null) return direct;
-  const text = (raw ?? "").replace(/\u00a0/g, " ");
-  const match = /(\d[\d,]*(?:\.\d{1,2})?)\s*(?:ETB|Birr|ብር)/i.exec(text);
-  if (!match) return null;
-  const n = Number(match[1].replace(/,/g, ""));
-  return Number.isFinite(n) && Number.isInteger(n) && n > 0 && n <= 1_000_000 ? n : null;
+  const text = (raw ?? "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  // Work sentence by sentence (decimals like "1.00" stay intact) and drop
+  // clauses about fees, VAT, charges or balances.
+  const clauses = text
+    .split(/[\n\r]+|\.(?=\s|$)|(?=\b(?:service fee|vat|balance|charge|commission)\b)/i)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0 && !/\b(?:service fee|vat|balance|charge|commission)\b/i.test(part));
+  const amountPatterns = [
+    // "You have transferred ETB 1.00 to ...", "successfully transferred 1,250.00 ETB to ..."
+    /(?:transferred|transfered|sent|paid|deposited)\s+(?:ETB|Birr|ብር)?\s*(\d[\d,]*(?:\.\d{1,2})?)/i,
+    // "You transferred 50 birr ..."
+    /(?:transferred|transfered|sent|paid|deposited)\s+(\d[\d,]*(?:\.\d{1,2})?)\s*(?:ETB|Birr|ብር)?/i,
+    // Fallbacks for less specific formats: "ETB 50.00", "50.00 ETB", "50 ብር".
+    /(?:ETB|Birr|ብር)\s*(\d[\d,]*(?:\.\d{1,2})?)/i,
+    /(\d[\d,]*(?:\.\d{1,2})?)\s*(?:ETB|Birr|ብር)/i,
+  ];
+  for (const clause of clauses) {
+    for (const pattern of amountPatterns) {
+      const match = pattern.exec(clause);
+      if (!match) continue;
+      const n = Number(match[1].replace(/,/g, ""));
+      if (Number.isFinite(n) && Number.isInteger(n) && n > 0 && n <= 1_000_000) return n;
+    }
+  }
+  return null;
+}
+
+/** Maximum pasted Telebirr confirmation message length stored/forwarded to admins. */
+const MAX_PAYMENT_MESSAGE_LENGTH = 2000;
+/** Short preview shown per request in the admin /pending list. */
+const PENDING_MESSAGE_PREVIEW_LENGTH = 300;
+
+function truncateText(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 function escapeHtml(text: string): string {
@@ -172,6 +203,9 @@ export function formatWallet(m: BotMessages, profile: BotProfile): string {
 export function formatAdminPending(m: BotMessages, requests: BotPaymentRequest[]): string {
   const lines: string[] = [m.adminPendingTitle, ""];
   requests.forEach((r, i) => {
+    const paymentMessage = r.paymentMessage
+      ? escapeHtml(truncateText(r.paymentMessage, PENDING_MESSAGE_PREVIEW_LENGTH))
+      : undefined;
     lines.push(
       m.adminPendingLine(
         i + 1,
@@ -181,6 +215,7 @@ export function formatAdminPending(m: BotMessages, requests: BotPaymentRequest[]
         r.firstName ?? "Player",
         r.phone,
         r.id.slice(0, 8),
+        paymentMessage,
       ),
     );
     lines.push("");
@@ -279,8 +314,17 @@ export function createBot(config: BotConfig): Telegraf {
     }
   };
 
-  const notifyAdminNewRequest = async (request: BotPaymentRequest, profile: BotProfile, m: BotMessages): Promise<void> => {
+  const notifyAdminNewRequest = async (
+    request: BotPaymentRequest,
+    profile: BotProfile,
+    m: BotMessages,
+    fallbackPaymentMessage?: string,
+  ): Promise<void> => {
     if (!config.supportChatId) return;
+    const pasted = request.paymentMessage ?? fallbackPaymentMessage ?? null;
+    const paymentMessage = pasted
+      ? escapeHtml(truncateText(pasted, MAX_PAYMENT_MESSAGE_LENGTH))
+      : undefined;
     const text = m.newRequestAdmin(
       m.kindLabels[request.kind],
       request.amount,
@@ -288,9 +332,13 @@ export function createBot(config: BotConfig): Telegraf {
       profile.firstName ?? "Player",
       request.phone,
       request.id.slice(0, 8),
+      paymentMessage,
     );
     try {
-      await bot.telegram.sendMessage(config.supportChatId, text, { parse_mode: "HTML" });
+      await bot.telegram.sendMessage(config.supportChatId, text, {
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+      });
     } catch (err) {
       console.warn("[bot] could not notify admin chat", err);
     }
@@ -875,11 +923,16 @@ export function createBot(config: BotConfig): Telegraf {
         pending.delete(from.id);
         try {
           const profile = await fetchProfile(config, from.id);
+          // A pasted Telebirr confirmation message is sent along so admins can
+          // verify the transaction; a plain typed amount has no message to attach.
+          const paymentMessage =
+            parseWholeAmount(text) === null ? truncateText(text.trim(), MAX_PAYMENT_MESSAGE_LENGTH) : undefined;
           const created = await createPaymentRequest(config, {
             telegramId: from.id,
             kind: "deposit",
             method: action.method,
             amount,
+            ...(paymentMessage ? { paymentMessage } : {}),
           });
           const userLang = profile.language ?? "en";
           const userMessages = messages[userLang];
@@ -887,7 +940,7 @@ export function createBot(config: BotConfig): Telegraf {
             parse_mode: "HTML",
             ...backToMenuKeyboard(userMessages),
           });
-          if (profile.found) await notifyAdminNewRequest(created.request, profile, m);
+          if (profile.found) await notifyAdminNewRequest(created.request, profile, m, paymentMessage);
         } catch (err) {
           await replyError(ctx, m, err);
         }

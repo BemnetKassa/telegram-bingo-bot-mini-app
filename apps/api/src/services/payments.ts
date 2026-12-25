@@ -112,6 +112,7 @@ export interface PaymentRequestRow {
   phone: string;
   amount: number;
   reference: string | null;
+  payment_message: string | null;
   status: PaymentStatus;
   note: string | null;
   created_at: Date | string;
@@ -127,6 +128,8 @@ export interface PaymentRequestView {
   phone: string;
   amount: number;
   reference: string | null;
+  /** Pasted Telebirr confirmation message attached to a deposit request. */
+  paymentMessage: string | null;
   status: PaymentStatus;
   note: string | null;
   createdAt: string;
@@ -144,6 +147,7 @@ function toView(row: PaymentRequestRow): PaymentRequestView {
     phone: row.phone,
     amount: Number(row.amount),
     reference: row.reference,
+    paymentMessage: row.payment_message ?? null,
     status: row.status,
     note: row.note,
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
@@ -157,7 +161,12 @@ export interface CreatePaymentInput {
   amount: number;
   phone?: string | null;
   reference?: string | null;
+  /** Full pasted Telebirr transfer-confirmation message for admin verification. */
+  paymentMessage?: string | null;
 }
+
+/** Maximum stored/displayed length of a pasted Telebirr confirmation message. */
+export const MAX_PAYMENT_MESSAGE_LENGTH = 4000;
 
 /**
  * Creates a pending manual payment request. Deposits are credited only when an
@@ -197,12 +206,13 @@ export async function createPaymentRequest(db: Db, config: AppConfig, input: Cre
     }
   }
 
+  const paymentMessage = input.paymentMessage?.trim().slice(0, MAX_PAYMENT_MESSAGE_LENGTH) || null;
   const id = randomUUID();
   const now = new Date();
   await db.query(
-    `INSERT INTO payment_requests (id, user_id, kind, method, phone, amount, reference, status, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8)`,
-    [id, input.userId, input.kind, input.method, phone, input.amount, input.reference ?? null, now],
+    `INSERT INTO payment_requests (id, user_id, kind, method, phone, amount, reference, payment_message, status, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9)`,
+    [id, input.userId, input.kind, input.method, phone, input.amount, input.reference ?? null, paymentMessage, now],
   );
   return {
     id,
@@ -211,6 +221,7 @@ export async function createPaymentRequest(db: Db, config: AppConfig, input: Cre
     phone,
     amount: input.amount,
     reference: input.reference ?? null,
+    paymentMessage,
     status: "pending",
     note: null,
     createdAt: now.toISOString(),

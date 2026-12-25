@@ -109,8 +109,25 @@ export interface BotMessages {
   kindLabels: { deposit: string; withdrawal: string };
   requestNotFound: string;
   requestAmbiguous: string;
-  adminPendingLine: (index: number, kindLabel: string, amount: number, methodLabel: string, name: string, phone: string, shortId: string) => string;
-  newRequestAdmin: (kindLabel: string, amount: number, methodLabel: string, name: string, phone: string, shortId: string) => string;
+  adminPendingLine: (
+    index: number,
+    kindLabel: string,
+    amount: number,
+    methodLabel: string,
+    name: string,
+    phone: string,
+    shortId: string,
+    paymentMessage?: string,
+  ) => string;
+  newRequestAdmin: (
+    kindLabel: string,
+    amount: number,
+    methodLabel: string,
+    name: string,
+    phone: string,
+    shortId: string,
+    paymentMessage?: string,
+  ) => string;
   notifyDepositApproved: (amount: number) => string;
   notifyDepositRejected: (reason: string | null) => string;
   notifyWithdrawApproved: (amount: number) => string;
@@ -280,14 +297,20 @@ const en: BotMessages = {
   kindLabels: { deposit: "Deposit", withdrawal: "Withdrawal" },
   requestNotFound: "⚠️ Request not found. Check /pending for the id.",
   requestAmbiguous: "⚠️ That id matches more than one request. Use more characters.",
-  adminPendingLine: (index, kindLabel, amount, methodLabel, name, phone, shortId) =>
-    `${index}. <b>${kindLabel}</b> — ${amount.toLocaleString("en-US")} (${methodLabel})\n   ${name} · ${phone}\n   ID: <code>${shortId}</code>`,
-  newRequestAdmin: (kindLabel, amount, methodLabel, name, phone, shortId) =>
+  adminPendingLine: (index, kindLabel, amount, methodLabel, name, phone, shortId, paymentMessage) =>
+    [
+      `${index}. <b>${kindLabel}</b> — ${amount.toLocaleString("en-US")} (${methodLabel})`,
+      `   ${name} · ${phone}`,
+      `   ID: <code>${shortId}</code>`,
+      ...(paymentMessage ? [`   📩 <blockquote>${paymentMessage}</blockquote>`] : []),
+    ].join("\n"),
+  newRequestAdmin: (kindLabel, amount, methodLabel, name, phone, shortId, paymentMessage) =>
     [
       "🔔 <b>New request</b>",
       `${kindLabel}: ${amount.toLocaleString("en-US")} via ${methodLabel}`,
       `${name} · ${phone}`,
       `ID: <code>${shortId}</code>`,
+      ...(paymentMessage ? ["", "📩 <b>Payment confirmation</b>", `<blockquote>${paymentMessage}</blockquote>`] : []),
       "",
       `/approve ${shortId} or /reject ${shortId} [reason]`,
     ].join("\n"),
@@ -460,14 +483,20 @@ const am: BotMessages = {
   kindLabels: { deposit: "ገንዘብ ማስገባት", withdrawal: "ገንዘብ ማውጣት" },
   requestNotFound: "⚠️ ጥያቄው አልተገኘም። /pending ን ይመልከቱ።",
   requestAmbiguous: "⚠️ ይህ መለያ ከአንድ በላይ ጥያቄዎችን ያመለክታል። ተጨማሪ ፊደሎችን ይጻፉ።",
-  adminPendingLine: (index, kindLabel, amount, methodLabel, name, phone, shortId) =>
-    `${index}. <b>${kindLabel}</b> — ${amount.toLocaleString("en-US")} (${methodLabel})\n   ${name} · ${phone}\n   ID: <code>${shortId}</code>`,
-  newRequestAdmin: (kindLabel, amount, methodLabel, name, phone, shortId) =>
+  adminPendingLine: (index, kindLabel, amount, methodLabel, name, phone, shortId, paymentMessage) =>
+    [
+      `${index}. <b>${kindLabel}</b> — ${amount.toLocaleString("en-US")} (${methodLabel})`,
+      `   ${name} · ${phone}`,
+      `   ID: <code>${shortId}</code>`,
+      ...(paymentMessage ? [`   📩 <blockquote>${paymentMessage}</blockquote>`] : []),
+    ].join("\n"),
+  newRequestAdmin: (kindLabel, amount, methodLabel, name, phone, shortId, paymentMessage) =>
     [
       "🔔 <b>አዲስ ጥያቄ</b>",
       `${kindLabel}: ${amount.toLocaleString("en-US")} በ${methodLabel}`,
       `${name} · ${phone}`,
       `ID: <code>${shortId}</code>`,
+      ...(paymentMessage ? ["", "📩 <b>የክፍያ ማረጋገጫ መልዕክት</b>", `<blockquote>${paymentMessage}</blockquote>`] : []),
       "",
       `/approve ${shortId} ወይም /reject ${shortId} [ምክንያት]`,
     ].join("\n"),

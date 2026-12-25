@@ -5,6 +5,16 @@ import type { BotConfig } from "../src/config";
 
 const TEST_BOT_TOKEN = "123456:TEST_TOKEN";
 const PLAYER_ID = 900002;
+const ADMIN_CHAT_ID = "999999";
+
+/** Real-shaped Telebirr transfer confirmation pasted by players. */
+const TELEBIRR_CONFIRMATION = [
+  "Dear Adinech",
+  "You have transferred ETB 1.00 to ABINET mekerya (2519****8695) on 25/12/2026 16:52:45. Your transaction number is DLP759RM4Z. The service fee is  ETB 0.87 and  15% VAT on the service fee is ETB 0.13. Your current E-Money Account  balance is ETB 37.53. To download your payment information please click this link: https://transactioninfo.ethiotelecom.et/receipt/DLP759RM4Z.",
+  "",
+  "Thank you for using telebirr",
+  "Ethio telecom ",
+].join("\n");
 
 interface ApiCall {
   method: string;
@@ -31,6 +41,7 @@ const baseConfig: BotConfig = {
   botUsername: "PlayBingoWithUsbot",
   miniAppUrl: "https://example.com/app",
   apiBaseUrl: "https://api.example.test",
+  supportChatId: ADMIN_CHAT_ID,
   telebirrNumber: "0912345678",
   adminUsername: "FallbackAdmin",
   nodeEnv: "test",
@@ -108,6 +119,7 @@ describe("bot Telebirr deposit instructions", () => {
               phone: profile.phone,
               amount: Number(body.amount),
               reference: null,
+              paymentMessage: typeof body.paymentMessage === "string" ? body.paymentMessage : null,
               status: "pending",
               note: null,
               createdAt: new Date().toISOString(),
@@ -199,6 +211,12 @@ describe("bot Telebirr deposit instructions", () => {
       .map((call) => String(call.payload.text ?? ""));
   }
 
+  function messagesToAdmin(): string[] {
+    return apiCalls
+      .filter((call) => call.method === "sendMessage" && String(call.payload.chat_id) === ADMIN_CHAT_ID)
+      .map((call) => String(call.payload.text ?? ""));
+  }
+
   function lastTextToPlayer(): string {
     const calls = apiCalls.filter(
       (call) => (call.method === "sendMessage" || call.method === "editMessageText") && call.payload.chat_id === PLAYER_ID,
@@ -254,24 +272,58 @@ describe("bot Telebirr deposit instructions", () => {
       method: "telebirr",
       amount: 75,
     });
+    // A plain typed amount has no pasted confirmation message to forward.
+    expect(paymentRequests[0]).not.toHaveProperty("paymentMessage");
     expect(lastTextToPlayer()).toContain("Deposit request of 75 ETB via Telebirr received");
+    expect(messagesToAdmin()).toHaveLength(1);
+    expect(messagesToAdmin()[0]).toContain("Deposit: 75 via Telebirr");
+    expect(messagesToAdmin()[0]).not.toContain("Payment confirmation");
   });
 
   it("extracts the amount from a pasted Telebirr payment message", async () => {
     await openDeposit();
     apiCalls.length = 0;
-    await sendText(
+    const message =
       "Dear Customer, you have successfully transferred 1,250.00 ETB to JAH BINGO (0910608343). " +
-        "Service fee 0.00 ETB. Transaction ID 1234567890.",
-    );
+      "Service fee 0.00 ETB. Transaction ID 1234567890.";
+    await sendText(message);
     expect(paymentRequests).toHaveLength(1);
     expect(paymentRequests[0]).toMatchObject({
       telegramId: PLAYER_ID,
       kind: "deposit",
       method: "telebirr",
       amount: 1250,
+      paymentMessage: message,
     });
     expect(lastTextToPlayer()).toContain("Deposit request of 1,250 ETB via Telebirr received");
+    expect(messagesToAdmin()[0]).toContain("1234567890");
+  });
+
+  it("sends the exact pasted Telebirr confirmation to admins and ignores fee/VAT/balance amounts", async () => {
+    await openDeposit();
+    apiCalls.length = 0;
+    await sendText(TELEBIRR_CONFIRMATION);
+
+    expect(paymentRequests).toHaveLength(1);
+    expect(paymentRequests[0]).toMatchObject({
+      telegramId: PLAYER_ID,
+      kind: "deposit",
+      method: "telebirr",
+      // ETB 1.00 transferred — not the 0.87 service fee or the 37.53 balance.
+      amount: 1,
+      paymentMessage: TELEBIRR_CONFIRMATION.trim(),
+    });
+    expect(lastTextToPlayer()).toContain("Deposit request of 1 ETB via Telebirr received");
+
+    const admin = messagesToAdmin();
+    expect(admin).toHaveLength(1);
+    expect(admin[0]).toContain("New request");
+    expect(admin[0]).toContain("Deposit: 1 via Telebirr");
+    expect(admin[0]).toContain("Payment confirmation");
+    expect(admin[0]).toContain("transferred ETB 1.00 to ABINET mekerya");
+    expect(admin[0]).toContain("DLP759RM4Z");
+    expect(admin[0]).toContain("https://transactioninfo.ethiotelecom.et/receipt/DLP759RM4Z");
+    expect(admin[0]).toContain("/approve req-1234");
   });
 
   it("falls back to bot env values if the deposit-info endpoint is unavailable", async () => {
