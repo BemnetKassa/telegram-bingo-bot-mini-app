@@ -16,6 +16,7 @@ import { PhoneRegistrationScreen } from "./screens/PhoneRegistrationScreen";
 import { BottomNav } from "./components/BottomNav";
 import { RulesModal } from "./components/RulesModal";
 import { IconHelp } from "./components/Icons";
+import { JahMark } from "./components/JahMark";
 
 interface Session {
   token: string;
@@ -95,11 +96,7 @@ function Splash() {
 
   return (
     <div className="app-bg flex min-h-dvh flex-col items-center justify-center gap-5 px-6 text-center">
-      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-white shadow-[0_0_35px_rgba(255,255,255,0.3)] ring-4 ring-amber-300/50">
-        <span className="bg-gradient-to-br from-[#7c3aed] to-[#4c1d95] bg-clip-text text-4xl font-black text-transparent">
-          B
-        </span>
-      </div>
+      <JahMark className="h-16 w-16 shadow-[0_0_35px_rgba(251,191,36,0.5)] ring-2 ring-amber-200/70" />
       <div>
         <h1 className="gold-text text-3xl font-black tracking-tight">JAH BINGO</h1>
         <div className="mt-3 flex justify-center gap-1.5">

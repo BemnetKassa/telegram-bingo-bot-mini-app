@@ -2,6 +2,7 @@ import { useGame } from "../store/gameStore";
 import { MAX_CARTELAS_PER_PLAYER } from "../utils/bingo";
 import { formatNumber } from "../utils/format";
 import { IconHelp, IconPlay } from "../components/Icons";
+import { JahMark } from "../components/JahMark";
 
 export function HomeScreen() {
   const { state, store } = useGame();
@@ -12,11 +13,7 @@ export function HomeScreen() {
       {/* Header */}
       <header className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-[0_0_22px_rgba(255,255,255,0.28)] ring-2 ring-amber-200/60">
-            <span className="bg-gradient-to-br from-[#7c3aed] to-[#4c1d95] bg-clip-text text-2xl font-black leading-none text-transparent">
-              B
-            </span>
-          </div>
+          <JahMark className="h-10 w-10 shadow-[0_0_22px_rgba(251,191,36,0.45)] ring-2 ring-amber-200/60" />
           <h1 className="gold-text text-xl font-black tracking-tight">JAH BINGO</h1>
         </div>
         <button

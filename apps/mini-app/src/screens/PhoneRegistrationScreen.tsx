@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError } from "../lib/api";
 import { IconPhone, IconShield } from "../components/Icons";
+import { JahMark } from "../components/JahMark";
 
 /**
  * Blocking first-time onboarding: new players must add an Ethiopian phone
@@ -59,11 +60,7 @@ export function PhoneRegistrationScreen(props: {
       <div className="pointer-events-none absolute inset-x-10 top-10 h-40 rounded-full bg-amber-300/10 blur-3xl" />
       <div className="animate-rise w-full max-w-sm">
         <div className="text-center">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-white shadow-[0_0_35px_rgba(255,255,255,0.3)] ring-4 ring-amber-300/50">
-            <span className="bg-gradient-to-br from-[#7c3aed] to-[#4c1d95] bg-clip-text text-4xl font-black text-transparent">
-              B
-            </span>
-          </div>
+          <JahMark className="mx-auto h-16 w-16 shadow-[0_0_35px_rgba(251,191,36,0.5)] ring-2 ring-amber-200/70" />
           <h1 className="gold-text mt-3 text-2xl font-black tracking-tight">JAH BINGO</h1>
           <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.2em] text-white/40">
             First-time registration

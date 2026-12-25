@@ -3,6 +3,7 @@ import { useGame } from "../store/gameStore";
 import { formatEtb } from "../utils/format";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { IconSparkles, IconVolume, IconVolumeOff } from "../components/Icons";
+import { JahMark } from "../components/JahMark";
 
 function MiniStat(props: { label: string; value: string; accent: string }) {
   const { label, value, accent } = props;
@@ -112,11 +113,7 @@ export function ProfileScreen() {
       </section>
 
       <section className="mt-3 rounded-3xl glass p-4 text-center">
-        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-[0_0_18px_rgba(255,255,255,0.25)]">
-          <span className="bg-gradient-to-br from-[#7c3aed] to-[#4c1d95] bg-clip-text text-xl font-black text-transparent">
-            B
-          </span>
-        </div>
+        <JahMark className="mx-auto h-10 w-10 shadow-[0_0_18px_rgba(251,191,36,0.4)] ring-2 ring-amber-200/50" />
         <p className="gold-text mt-2 text-sm font-black">JAH BINGO</p>
         <p className="mt-1 text-[10px] text-white/40">Mini App v1.0.0 • Live server</p>
         <p className="mt-2 text-[10px] leading-relaxed text-white/35">
