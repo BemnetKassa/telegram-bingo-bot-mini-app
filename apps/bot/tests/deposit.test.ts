@@ -212,9 +212,8 @@ describe("bot Telebirr deposit instructions", () => {
     apiCalls.length = 0;
     await tap("deposit:telebirr");
     const sent = messagesToPlayer();
-    // One message with the Amharic instructions, then the amount prompt.
-    expect(sent).toHaveLength(2);
-    expect(sent[1]).toBe("💵 Type the amount you sent in Birr (whole number):");
+    // One message with the Amharic instructions and no extra amount prompt.
+    expect(sent).toHaveLength(1);
     return sent[0];
   }
 
@@ -238,8 +237,8 @@ describe("bot Telebirr deposit instructions", () => {
     expect(paymentRequests).toHaveLength(0);
 
     apiCalls.length = 0;
-    await sendText("abc");
-    expect(lastTextToPlayer()).toContain("Enter a valid whole number");
+    await sendText("hello");
+    expect(lastTextToPlayer()).toContain("Paste your Telebirr payment message");
     expect(paymentRequests).toHaveLength(0);
 
     apiCalls.length = 0;
@@ -252,6 +251,23 @@ describe("bot Telebirr deposit instructions", () => {
       amount: 75,
     });
     expect(lastTextToPlayer()).toContain("Deposit request of 75 ETB via Telebirr received");
+  });
+
+  it("extracts the amount from a pasted Telebirr payment message", async () => {
+    await openDeposit();
+    apiCalls.length = 0;
+    await sendText(
+      "Dear Customer, you have successfully transferred 1,250.00 ETB to JAH BINGO (0910608343). " +
+        "Service fee 0.00 ETB. Transaction ID 1234567890.",
+    );
+    expect(paymentRequests).toHaveLength(1);
+    expect(paymentRequests[0]).toMatchObject({
+      telegramId: PLAYER_ID,
+      kind: "deposit",
+      method: "telebirr",
+      amount: 1250,
+    });
+    expect(lastTextToPlayer()).toContain("Deposit request of 1,250 ETB via Telebirr received");
   });
 
   it("falls back to bot env values if the deposit-info endpoint is unavailable", async () => {

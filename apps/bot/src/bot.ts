@@ -51,6 +51,21 @@ export function parseWholeAmount(raw: string): number | null {
   return Number.isInteger(n) && n > 0 && n <= 1_000_000 ? n : null;
 }
 
+/**
+ * Parses the deposit amount either from a plain whole number or from the
+ * Telebirr payment message the player copies and pastes into the chat
+ * (e.g. "You have successfully transferred 50.00 ETB to ...").
+ */
+export function parseDepositAmount(raw: string): number | null {
+  const direct = parseWholeAmount(raw);
+  if (direct !== null) return direct;
+  const text = (raw ?? "").replace(/\u00a0/g, " ");
+  const match = /(\d[\d,]*(?:\.\d{1,2})?)\s*(?:ETB|Birr|ብር)/i.exec(text);
+  if (!match) return null;
+  const n = Number(match[1].replace(/,/g, ""));
+  return Number.isFinite(n) && Number.isInteger(n) && n > 0 && n <= 1_000_000 ? n : null;
+}
+
 function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -445,7 +460,6 @@ export function createBot(config: BotConfig): Telegraf {
       m.depositAccount(escapeHtml(account), escapeHtml(accountName), escapeHtml(supportUsername)),
       { parse_mode: "HTML", ...backToMenuKeyboard(m) },
     );
-    await ctx.reply(m.depositAskAmount, { parse_mode: "HTML" });
   });
 
   // ------------------------------------------------------- menu: withdraw
@@ -859,7 +873,7 @@ export function createBot(config: BotConfig): Telegraf {
       }
 
       if (action.kind === "deposit_amount") {
-        const amount = parseWholeAmount(text);
+        const amount = parseDepositAmount(text);
         if (amount === null) {
           await ctx.reply(m.amountInvalid);
           return;

@@ -58,7 +58,6 @@ export interface BotMessages {
   methodLabels: { telebirr: string; cbebirr: string; manual: string };
   depositAccount: (phone: string, accountName: string, supportUsername: string) => string;
   depositNoAccount: (methodLabel: string) => string;
-  depositAskAmount: string;
   amountInvalid: string;
   depositCreated: (amount: number, methodLabel: string) => string;
   // withdraw
@@ -217,8 +216,7 @@ const en: BotMessages = {
       "የከፈሉበትን አጭር የጹሁፍ መልዕክት(message) copy በማድረግ እዚ ላይ Past አድርገው ያስገቡና ይላኩት👇👇👇",
     ].join("\n"),
   depositNoAccount: (methodLabel) => `⚠️ The demo ${methodLabel} account is not configured yet. Please contact support.`,
-  depositAskAmount: "💵 Type the amount you sent in Birr (whole number):",
-  amountInvalid: "⚠️ Enter a valid whole number.",
+  amountInvalid: "⚠️ Paste your Telebirr payment message or enter a valid whole Birr amount.",
   depositCreated: (amount, methodLabel) =>
     `✅ Deposit request of ${amount.toLocaleString("en-US")} ETB via ${methodLabel} received. Your Play Wallet will be credited once an admin confirms it.`,
   withdrawTitle: "💸 <b>Withdraw</b>",
@@ -399,8 +397,7 @@ const am: BotMessages = {
       "የከፈሉበትን አጭር የጹሁፍ መልዕክት(message) copy በማድረግ እዚ ላይ Past አድርገው ያስገቡና ይላኩት👇👇👇",
     ].join("\n"),
   depositNoAccount: (methodLabel) => `⚠️ የ${methodLabel} ዴሞ አካውንት ገና አልተዋቀረም። እባክዎ ድጋፍን ያግኙ።`,
-  depositAskAmount: "💵 ያስተላለፉትን መጠን በብር (ሙሉ ቁጥር) ይጻፉ፦",
-  amountInvalid: "⚠️ ትክክለኛ ሙሉ ቁጥር ያስገቡ።",
+  amountInvalid: "⚠️ የቴሌብር የክፍያ መልዕክትዎን ይለጥፉ ወይም ትክክለኛ ሙሉ የብር መጠን ያስገቡ።",
   depositCreated: (amount, methodLabel) =>
     `✅ የ${amount.toLocaleString("en-US")} ብር በ${methodLabel} የማስገባት ጥያቄ ተቀብሏል። አስተዳዳሪው ሲያረጋግጠው ወደ መጫወቻ ቦርሳዎ ይጨመራል።`,
   withdrawTitle: "💸 <b>ገንዘብ ማውጣት</b>",
