@@ -56,7 +56,7 @@ export interface BotMessages {
   depositTitle: string;
   depositChoose: string;
   methodLabels: { telebirr: string; cbebirr: string; manual: string };
-  depositAccount: (phone: string, accountName: string) => string;
+  depositAccount: (phone: string, accountName: string, amount: number) => string;
   depositNoAccount: (methodLabel: string) => string;
   depositAskAmount: string;
   amountInvalid: string;
@@ -224,10 +224,10 @@ const en: BotMessages = {
   depositTitle: "💳 <b>Deposit via Telebirr</b>",
   depositChoose: "Deposit via Telebirr:",
   methodLabels: { telebirr: "Telebirr", cbebirr: "CBE Birr", manual: "Manual" },
-  depositAccount: (phone, accountName) =>
+  depositAccount: (phone, accountName, amount) =>
     [
       "የሚያጋጥማቹ የክፍያ ችግር:",
-      "ከታች ባለው የቴሌብር አካውንት ከ 10 ብር ጀምሮ ያስገቡ",
+      `ያስገቡትን ${amount.toLocaleString("en-US")} ብር ከታች ባለው ቁጥር ይላኩ`,
       `Phone: ${phone}`,
       `Name: ${accountName}`,
       "",
@@ -412,10 +412,10 @@ const am: BotMessages = {
   depositTitle: "💳 <b>በቴሌብር ገንዘብ ማስገባት</b>",
   depositChoose: "በቴሌብር ገንዘብ ያስገቡ፦",
   methodLabels: { telebirr: "ቴሌብር", cbebirr: "ሲቢኢ ብር", manual: "በእጅ" },
-  depositAccount: (phone, accountName) =>
+  depositAccount: (phone, accountName, amount) =>
     [
       "የሚያጋጥማቹ የክፍያ ችግር:",
-      "ከታች ባለው የቴሌብር አካውንት ከ 10 ብር ጀምሮ ያስገቡ",
+      `ያስገቡትን ${amount.toLocaleString("en-US")} ብር ከታች ባለው ቁጥር ይላኩ`,
       `Phone: ${phone}`,
       `Name: ${accountName}`,
       "",

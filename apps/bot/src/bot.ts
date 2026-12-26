@@ -970,7 +970,7 @@ export function createBot(config: BotConfig): Telegraf {
           // Step 2: after the amount is chosen, show the Telebirr account details.
           // No inline button here: the 👇 arrows point at the chat input box, where
           // the player pastes the payment confirmation message next.
-          await ctx.reply(m.depositAccount(escapeHtml(account), escapeHtml(accountName)), {
+          await ctx.reply(m.depositAccount(escapeHtml(account), escapeHtml(accountName), amount), {
             parse_mode: "HTML",
           });
         } catch (err) {

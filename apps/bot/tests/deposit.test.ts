@@ -274,6 +274,7 @@ describe("bot Telebirr deposit instructions", () => {
     await sendText("75");
     const instructions = messagesToPlayer();
     expect(instructions).toHaveLength(1);
+    expect(instructions[0]).toContain("ያስገቡትን 75 ብር ከታች ባለው ቁጥር ይላኩ");
     expect(instructions[0]).toContain("Phone: 0922334455");
     expect(instructions[0]).toContain("Name: Mariam Store");
     expect(paymentRequests).toHaveLength(0);
@@ -284,7 +285,8 @@ describe("bot Telebirr deposit instructions", () => {
     expect(instructions).toContain("የሚያጋጥማቹ የክፍያ ችግር:");
     expect(instructions).not.toContain("t.me/");
     expect(instructions).not.toContain("@MARIAM_6921");
-    expect(instructions).toContain("ከታች ባለው የቴሌብር አካውንት ከ 10 ብር ጀምሮ ያስገቡ");
+    expect(instructions).toContain("ያስገቡትን 50 ብር ከታች ባለው ቁጥር ይላኩ");
+    expect(instructions).not.toContain("ከ 10 ብር ጀምሮ");
     expect(instructions).toContain("Phone: 0922334455");
     expect(instructions).toContain("Name: Mariam Store");
     expect(instructions).toContain("Name: Mariam Store\n\nየከፈሉበትን አጭር");
