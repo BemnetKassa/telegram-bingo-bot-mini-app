@@ -533,6 +533,10 @@ export function createBot(config: BotConfig): Telegraf {
     await ctx.reply(m.depositAccount(escapeHtml(account), escapeHtml(accountName)), {
       parse_mode: "HTML",
     });
+    // Next step after choosing Telebirr: ask for the amount (minimum 10 Birr).
+    // The pending deposit_amount handler accepts either this typed amount or a
+    // pasted Telebirr confirmation message.
+    await ctx.reply(m.depositAskAmount);
   });
 
   // ------------------------------------------------------- menu: withdraw

@@ -230,11 +230,15 @@ describe("bot Telebirr deposit instructions", () => {
     apiCalls.length = 0;
     await tap("deposit:telebirr");
     const sent = messagesToPlayer();
-    // One message with the Amharic instructions and no extra amount prompt.
-    expect(sent).toHaveLength(1);
-    // No Menu button under the 👇 arrows; players send the pasted message directly.
-    const replyCall = apiCalls.find((call) => call.method === "sendMessage" && call.payload.chat_id === PLAYER_ID);
-    expect(replyCall?.payload.reply_markup).toBeUndefined();
+    // Step 1: Amharic account instructions. Step 2: ask for the deposit amount.
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe("ማስገባት የሚፈልጉትን መጠን ከ 10 ብር ጀምሮ ያስገቡ።");
+    // No Menu button under the 👇 arrows; players send the pasted message or amount directly.
+    for (const replyCall of apiCalls.filter(
+      (call) => call.method === "sendMessage" && call.payload.chat_id === PLAYER_ID,
+    )) {
+      expect(replyCall.payload.reply_markup).toBeUndefined();
+    }
     return sent[0];
   }
 
