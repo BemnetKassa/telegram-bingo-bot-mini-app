@@ -297,19 +297,19 @@ describe("bot Telebirr deposit instructions", () => {
     expect(instructions).not.toContain("0912345678");
   });
 
-  it("creates the deposit request only after the confirmation message is pasted", async () => {
+  it("creates the deposit request only after proof of payment is sent", async () => {
     await openDeposit("75");
     expect(paymentRequests).toHaveLength(0);
 
     // A plain number or unrelated text is not accepted as proof of payment.
     apiCalls.length = 0;
     await sendText("75");
-    expect(lastTextToPlayer()).toContain("Paste the Telebirr payment confirmation message");
+    expect(lastTextToPlayer()).toContain("Paste your Telebirr payment message, transaction ID, or transaction link");
     expect(paymentRequests).toHaveLength(0);
 
     apiCalls.length = 0;
     await sendText("hello");
-    expect(lastTextToPlayer()).toContain("Paste the Telebirr payment confirmation message");
+    expect(lastTextToPlayer()).toContain("Paste your Telebirr payment message, transaction ID, or transaction link");
     expect(paymentRequests).toHaveLength(0);
 
     apiCalls.length = 0;
@@ -319,14 +319,19 @@ describe("bot Telebirr deposit instructions", () => {
       telegramId: PLAYER_ID,
       kind: "deposit",
       method: "telebirr",
-      // The transferred amount in the pasted confirmation is the real deposit.
-      amount: 1,
+      // The amount entered after choosing Telebirr is the requested deposit.
+      amount: 75,
       paymentMessage: TELEBIRR_CONFIRMATION.trim(),
     });
-    expect(lastTextToPlayer()).toContain("Deposit request of 1 ETB via Telebirr received");
-    expect(messagesToAdmin()).toHaveLength(1);
-    expect(messagesToAdmin()[0]).toContain("Deposit: 1 via Telebirr");
-    expect(messagesToAdmin()[0]).toContain("Payment confirmation");
+    expect(lastTextToPlayer()).toContain("Deposit request of 75 ETB via Telebirr received");
+    const admin = messagesToAdmin();
+    expect(admin).toHaveLength(1);
+    expect(admin[0]).toContain("Deposit: 75 via Telebirr");
+    expect(admin[0]).toContain("Proof of payment");
+    expect(admin[0]).toContain("DLP759RM4Z");
+    // Admin sees the amount first, then the proof, then the approve/reject commands.
+    expect(admin[0].indexOf("Deposit: 75 via Telebirr")).toBeLessThan(admin[0].indexOf("Proof of payment"));
+    expect(admin[0].indexOf("Proof of payment")).toBeLessThan(admin[0].indexOf("/approve req-1234"));
   });
 
   it("extracts the amount from a pasted Telebirr payment message", async () => {
@@ -348,7 +353,7 @@ describe("bot Telebirr deposit instructions", () => {
     expect(messagesToAdmin()[0]).toContain("1234567890");
   });
 
-  it("sends the exact pasted Telebirr confirmation to admins and ignores fee/VAT/balance amounts", async () => {
+  it("sends the exact pasted Telebirr confirmation to admins as proof of payment", async () => {
     await openDeposit("10");
     apiCalls.length = 0;
     await sendText(TELEBIRR_CONFIRMATION);
@@ -358,21 +363,102 @@ describe("bot Telebirr deposit instructions", () => {
       telegramId: PLAYER_ID,
       kind: "deposit",
       method: "telebirr",
-      // ETB 1.00 transferred — not the 0.87 service fee or the 37.53 balance.
-      amount: 1,
+      amount: 10,
       paymentMessage: TELEBIRR_CONFIRMATION.trim(),
     });
-    expect(lastTextToPlayer()).toContain("Deposit request of 1 ETB via Telebirr received");
+    expect(lastTextToPlayer()).toContain("Deposit request of 10 ETB via Telebirr received");
 
     const admin = messagesToAdmin();
     expect(admin).toHaveLength(1);
     expect(admin[0]).toContain("New request");
-    expect(admin[0]).toContain("Deposit: 1 via Telebirr");
-    expect(admin[0]).toContain("Payment confirmation");
+    expect(admin[0]).toContain("Deposit: 10 via Telebirr");
+    expect(admin[0]).toContain("Proof of payment");
     expect(admin[0]).toContain("transferred ETB 1.00 to ABINET mekerya");
     expect(admin[0]).toContain("DLP759RM4Z");
     expect(admin[0]).toContain("https://transactioninfo.ethiotelecom.et/receipt/DLP759RM4Z");
     expect(admin[0]).toContain("/approve req-1234");
+  });
+
+  it("accepts a transaction ID as proof of payment", async () => {
+    await openDeposit("50");
+    apiCalls.length = 0;
+    await sendText("DLP759RM4Z");
+
+    expect(paymentRequests).toHaveLength(1);
+    expect(paymentRequests[0]).toMatchObject({
+      telegramId: PLAYER_ID,
+      kind: "deposit",
+      method: "telebirr",
+      amount: 50,
+      paymentMessage: "DLP759RM4Z",
+    });
+    expect(lastTextToPlayer()).toContain("Deposit request of 50 ETB via Telebirr received");
+    const admin = messagesToAdmin();
+    expect(admin).toHaveLength(1);
+    expect(admin[0]).toContain("Deposit: 50 via Telebirr");
+    expect(admin[0]).toContain("Proof of payment");
+    expect(admin[0]).toContain("DLP759RM4Z");
+  });
+
+  it("accepts a labelled transaction number and a numeric transaction ID as proof", async () => {
+    await openDeposit("40");
+    apiCalls.length = 0;
+    await sendText("Transaction number is DLP759RM4Z");
+    expect(paymentRequests).toHaveLength(1);
+    expect(paymentRequests[0]).toMatchObject({
+      amount: 40,
+      paymentMessage: "Transaction number is DLP759RM4Z",
+    });
+
+    await openDeposit("20");
+    apiCalls.length = 0;
+    await sendText("1234567890");
+    expect(paymentRequests).toHaveLength(2);
+    expect(paymentRequests[1]).toMatchObject({
+      amount: 20,
+      paymentMessage: "1234567890",
+    });
+  });
+
+  it("accepts a Telebirr transaction link as proof of payment", async () => {
+    const link = "https://transactioninfo.ethiotelecom.et/receipt/DLP759RM4Z";
+    await openDeposit("30");
+    apiCalls.length = 0;
+    await sendText(link);
+
+    expect(paymentRequests).toHaveLength(1);
+    expect(paymentRequests[0]).toMatchObject({
+      telegramId: PLAYER_ID,
+      kind: "deposit",
+      method: "telebirr",
+      amount: 30,
+      paymentMessage: link,
+    });
+    expect(lastTextToPlayer()).toContain("Deposit request of 30 ETB via Telebirr received");
+    const admin = messagesToAdmin();
+    expect(admin).toHaveLength(1);
+    expect(admin[0]).toContain("Deposit: 30 via Telebirr");
+    expect(admin[0]).toContain("Proof of payment");
+    expect(admin[0]).toContain(link);
+  });
+
+  it("rejects links and codes that are not Telebirr proof", async () => {
+    await openDeposit("20");
+    apiCalls.length = 0;
+    await sendText("https://example.com/receipt/DLP759RM4Z");
+    expect(lastTextToPlayer()).toContain("transaction link");
+    expect(paymentRequests).toHaveLength(0);
+
+    apiCalls.length = 0;
+    await sendText("not a payment proof");
+    expect(lastTextToPlayer()).toContain("transaction link");
+    expect(paymentRequests).toHaveLength(0);
+    expect(messagesToAdmin()).toHaveLength(0);
+
+    apiCalls.length = 0;
+    await sendText("DLP759RM4Z");
+    expect(paymentRequests).toHaveLength(1);
+    expect(paymentRequests[0]).toMatchObject({ amount: 20, paymentMessage: "DLP759RM4Z" });
   });
 
   it("falls back to bot env values if the deposit-info endpoint is unavailable", async () => {
@@ -386,6 +472,6 @@ describe("bot Telebirr deposit instructions", () => {
     apiCalls.length = 0;
     await sendText(TELEBIRR_CONFIRMATION);
     expect(paymentRequests).toHaveLength(1);
-    expect(paymentRequests[0]).toMatchObject({ kind: "deposit", method: "telebirr", amount: 1 });
+    expect(paymentRequests[0]).toMatchObject({ kind: "deposit", method: "telebirr", amount: 25 });
   });
 });

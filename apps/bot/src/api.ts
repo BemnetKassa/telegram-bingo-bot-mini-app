@@ -60,7 +60,7 @@ export interface BotPaymentRequest {
   phone: string;
   amount: number;
   reference: string | null;
-  /** Pasted Telebirr confirmation message attached to a deposit request. */
+  /** Proof of payment attached to a deposit request: Telebirr confirmation message, transaction ID, or transaction link. */
   paymentMessage?: string | null;
   status: "pending" | "approved" | "rejected";
   note: string | null;

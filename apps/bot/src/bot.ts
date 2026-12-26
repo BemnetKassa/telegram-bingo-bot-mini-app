@@ -97,6 +97,59 @@ export function parseDepositAmount(raw: string): number | null {
   return null;
 }
 
+/**
+ * Returns a Telebirr transaction/receipt link found in the text, if any.
+ * Telebirr confirmation messages include links such as
+ * https://transactioninfo.ethiotelecom.et/receipt/DLP759RM4Z
+ */
+export function extractTelebirrLink(raw: string): string | null {
+  const match = /https?:\/\/[^\s<>"']+/i.exec(raw ?? "");
+  if (!match) return null;
+  const candidate = match[0].replace(/[).,;!?]+$/, "");
+  try {
+    const host = new URL(candidate).hostname.toLowerCase();
+    if (host === "ethiotelecom.et" || host.endsWith(".ethiotelecom.et") || host.includes("telebirr")) {
+      return candidate;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Extracts a Telebirr transaction id from either a bare code ("DLP759RM4Z",
+ * "1234567890") or a labelled one ("Transaction ID: DLP759RM4Z").
+ */
+export function extractTransactionId(raw: string): string | null {
+  const text = (raw ?? "").replace(/\u00a0/g, " ").trim();
+  if (!text) return null;
+  // A plain amount typed by the player is not a transaction id.
+  if (parseWholeAmount(text) !== null) return null;
+  const bare = /^[A-Za-z0-9]{6,32}$/.exec(text);
+  if (bare && /\d/.test(bare[0])) return bare[0];
+  const labelled =
+    /\b(?:transaction|txn|trx|reference|ref|receipt)(?:\s+(?:id|no\.?|number|code))?(?:\s*(?:is|:|=|-|#)\s*|\s+)([A-Za-z0-9]{4,32})\b/i.exec(
+      text,
+    );
+  if (labelled && /\d/.test(labelled[1])) return labelled[1];
+  return null;
+}
+
+/**
+ * True when the text is acceptable proof of payment: a pasted Telebirr
+ * confirmation message (contains the transferred amount), a transaction id, or
+ * a Telebirr transaction link.
+ */
+export function isPaymentProof(raw: string): boolean {
+  const text = (raw ?? "").replace(/\u00a0/g, " ").trim();
+  if (!text) return false;
+  if (parseWholeAmount(text) === null && parseDepositAmount(text) !== null) return true;
+  if (extractTelebirrLink(text)) return true;
+  if (extractTransactionId(text)) return true;
+  return false;
+}
+
 /** Maximum pasted Telebirr confirmation message length stored/forwarded to admins. */
 const MAX_PAYMENT_MESSAGE_LENGTH = 2000;
 /** Short preview shown per request in the admin /pending list. */
@@ -239,7 +292,7 @@ const SUPPORT_PENDING_TTL_MS = 30 * 60 * 1000;
 type PendingAction =
   | { kind: "register"; at: number }
   | { kind: "deposit_amount"; method: "telebirr"; at: number }
-  | { kind: "deposit_confirm"; method: "telebirr"; at: number }
+  | { kind: "deposit_confirm"; method: "telebirr"; amount: number; at: number }
   | { kind: "withdraw_amount"; at: number }
   | { kind: "withdraw_phone"; amount: number; at: number }
   | { kind: "withdraw_confirm"; amount: number; phone: string; enteredPhone: string; at: number };
@@ -965,6 +1018,7 @@ export function createBot(config: BotConfig): Telegraf {
           pending.set(from.id, {
             kind: "deposit_confirm",
             method: action.method,
+            amount,
             at: Date.now(),
           });
           // Step 2: after the amount is chosen, show the Telebirr account details.
@@ -980,32 +1034,32 @@ export function createBot(config: BotConfig): Telegraf {
       }
 
       if (action.kind === "deposit_confirm") {
-        // Step 3: the player pastes the Telebirr confirmation message after paying.
-        // A plain number is not proof of payment, so require a real message that
-        // contains the transferred amount.
-        const confirmedAmount = parseDepositAmount(text);
-        if (confirmedAmount === null || parseWholeAmount(text) !== null) {
+        // Step 3: after paying, the player sends proof: the full Telebirr
+        // confirmation message, the transaction ID, or the transaction link.
+        if (!isPaymentProof(text)) {
           await ctx.reply(m.depositConfirmationInvalid);
           return;
         }
         pending.delete(from.id);
         try {
           const profile = await fetchProfile(config, from.id);
-          const paymentMessage = truncateText(text.trim(), MAX_PAYMENT_MESSAGE_LENGTH);
+          const proof = truncateText(text.trim(), MAX_PAYMENT_MESSAGE_LENGTH);
           const created = await createPaymentRequest(config, {
             telegramId: from.id,
             kind: "deposit",
             method: action.method,
-            amount: confirmedAmount,
-            paymentMessage,
+            // The amount chosen right after Telebirr is the deposit amount the
+            // admin verifies against the attached proof of payment.
+            amount: action.amount,
+            paymentMessage: proof,
           });
           const userLang = profile.language ?? "en";
           const userMessages = messages[userLang];
-          await ctx.reply(userMessages.depositCreated(confirmedAmount, userMessages.methodLabels[action.method]), {
+          await ctx.reply(userMessages.depositCreated(action.amount, userMessages.methodLabels[action.method]), {
             parse_mode: "HTML",
             ...backToMenuKeyboard(userMessages),
           });
-          if (profile.found) await notifyAdminNewRequest(created.request, profile, m, paymentMessage);
+          if (profile.found) await notifyAdminNewRequest(created.request, profile, m, proof);
         } catch (err) {
           await replyError(ctx, m, err);
         }
