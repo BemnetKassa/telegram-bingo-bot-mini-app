@@ -23,7 +23,7 @@ services:
       - key: BOT_TOKEN
         sync: false
       - key: BOT_USERNAME
-        value: PlayBingoWithUsbot
+        value: JAHBingoo_bot
       - key: CORS_ORIGIN
         sync: false
       - key: ADMIN_TELEGRAM_IDS
@@ -54,7 +54,7 @@ services:
       - key: BOT_TOKEN
         sync: false
       - key: BOT_USERNAME
-        value: PlayBingoWithUsbot
+        value: JAHBingoo_bot
       - key: MINI_APP_URL
         value: https://telegram-bingo-bot-mini-app.vercel.app
       - key: API_BASE_URL
@@ -66,8 +66,8 @@ services:
       - key: SUPPORT_CHAT_ID
         sync: false
       - key: SUPPORT_CONTACT
-        value: "@PlayBingoWithUsbot"
+        value: "@JAHBingoo_bot"
       - key: ADMIN_USERNAME
-        value: PlayBingoWithUsbot
+        value: JAHBingoo_bot
       - key: TELEBIRR_NUMBER
         value: "0900000000"

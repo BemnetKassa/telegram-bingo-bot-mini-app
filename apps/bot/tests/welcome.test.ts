@@ -14,7 +14,7 @@ interface ApiCall {
 
 const baseConfig: BotConfig = {
   botToken: TEST_BOT_TOKEN,
-  botUsername: "PlayBingoWithUsbot",
+  botUsername: "JAHBingoo_bot",
   miniAppUrl: "https://example.com/app",
   apiBaseUrl: "https://api.example.test",
   telebirrNumber: "0912345678",
@@ -63,7 +63,7 @@ describe("bot /start welcome", () => {
       id: 123456,
       is_bot: true,
       first_name: "JAH BINGO",
-      username: "PlayBingoWithUsbot",
+      username: "JAHBingoo_bot",
       can_join_groups: false,
       can_read_all_group_messages: false,
       supports_inline_queries: false,
