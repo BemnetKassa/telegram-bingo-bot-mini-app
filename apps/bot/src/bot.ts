@@ -239,6 +239,7 @@ const SUPPORT_PENDING_TTL_MS = 30 * 60 * 1000;
 type PendingAction =
   | { kind: "register"; at: number }
   | { kind: "deposit_amount"; method: "telebirr"; at: number }
+  | { kind: "deposit_confirm"; method: "telebirr"; at: number }
   | { kind: "withdraw_amount"; at: number }
   | { kind: "withdraw_phone"; amount: number; at: number }
   | { kind: "withdraw_confirm"; amount: number; phone: string; enteredPhone: string; at: number };
@@ -520,22 +521,14 @@ export function createBot(config: BotConfig): Telegraf {
     const info = await depositInfoFor();
     // Admin-edited values from the API win; env values keep the bot working until then.
     const account = (info?.accountPhone ?? "").trim() || config.telebirrNumber || "";
-    const accountName = (info?.accountName ?? "").trim() || "JAH BINGO";
     if (!account) {
       await ctx.reply(m.depositNoAccount(methodLabel), { parse_mode: "HTML", ...backToMenuKeyboard(m) });
       return;
     }
     pending.set(from.id, { kind: "deposit_amount", method, at: Date.now() });
-    // No inline button here: the 👇 arrows point at the chat input box, where the
-    // player pastes the Telebirr message. A "Menu" button under the instructions
-    // made players tap it instead of sending the pasted message (which cancelled
-    // the pending deposit).
-    await ctx.reply(m.depositAccount(escapeHtml(account), escapeHtml(accountName)), {
-      parse_mode: "HTML",
-    });
-    // Next step after choosing Telebirr: ask for the amount (minimum 10 Birr).
-    // The pending deposit_amount handler accepts either this typed amount or a
-    // pasted Telebirr confirmation message.
+    // Step 1 after choosing Telebirr: ask for the deposit amount. The account
+    // details are sent only after the player enters the amount (deposit_amount
+    // text handler), and the pasted Telebirr confirmation completes the request.
     await ctx.reply(m.depositAskAmount);
   });
 
@@ -950,28 +943,65 @@ export function createBot(config: BotConfig): Telegraf {
       }
 
       if (action.kind === "deposit_amount") {
-        const amount = parseDepositAmount(text);
+        // Step 1: the player types the amount they want to deposit.
+        const amount = parseWholeAmount(text);
         if (amount === null) {
           await ctx.reply(m.amountInvalid);
+          return;
+        }
+        try {
+          const info = await depositInfoFor();
+          // Admin-edited values from the API win; env values keep the bot working until then.
+          const account = (info?.accountPhone ?? "").trim() || config.telebirrNumber || "";
+          const accountName = (info?.accountName ?? "").trim() || "JAH BINGO";
+          if (!account) {
+            pending.delete(from.id);
+            await ctx.reply(m.depositNoAccount(m.methodLabels[action.method]), {
+              parse_mode: "HTML",
+              ...backToMenuKeyboard(m),
+            });
+            return;
+          }
+          pending.set(from.id, {
+            kind: "deposit_confirm",
+            method: action.method,
+            at: Date.now(),
+          });
+          // Step 2: after the amount is chosen, show the Telebirr account details.
+          // No inline button here: the 👇 arrows point at the chat input box, where
+          // the player pastes the payment confirmation message next.
+          await ctx.reply(m.depositAccount(escapeHtml(account), escapeHtml(accountName)), {
+            parse_mode: "HTML",
+          });
+        } catch (err) {
+          await replyError(ctx, m, err);
+        }
+        return;
+      }
+
+      if (action.kind === "deposit_confirm") {
+        // Step 3: the player pastes the Telebirr confirmation message after paying.
+        // A plain number is not proof of payment, so require a real message that
+        // contains the transferred amount.
+        const confirmedAmount = parseDepositAmount(text);
+        if (confirmedAmount === null || parseWholeAmount(text) !== null) {
+          await ctx.reply(m.depositConfirmationInvalid);
           return;
         }
         pending.delete(from.id);
         try {
           const profile = await fetchProfile(config, from.id);
-          // A pasted Telebirr confirmation message is sent along so admins can
-          // verify the transaction; a plain typed amount has no message to attach.
-          const paymentMessage =
-            parseWholeAmount(text) === null ? truncateText(text.trim(), MAX_PAYMENT_MESSAGE_LENGTH) : undefined;
+          const paymentMessage = truncateText(text.trim(), MAX_PAYMENT_MESSAGE_LENGTH);
           const created = await createPaymentRequest(config, {
             telegramId: from.id,
             kind: "deposit",
             method: action.method,
-            amount,
-            ...(paymentMessage ? { paymentMessage } : {}),
+            amount: confirmedAmount,
+            paymentMessage,
           });
           const userLang = profile.language ?? "en";
           const userMessages = messages[userLang];
-          await ctx.reply(userMessages.depositCreated(amount, userMessages.methodLabels[action.method]), {
+          await ctx.reply(userMessages.depositCreated(confirmedAmount, userMessages.methodLabels[action.method]), {
             parse_mode: "HTML",
             ...backToMenuKeyboard(userMessages),
           });

@@ -224,23 +224,60 @@ describe("bot Telebirr deposit instructions", () => {
     return String(calls[calls.length - 1]?.payload.text ?? "");
   }
 
-  async function openDeposit(): Promise<string> {
+  function playerSendCalls(): ApiCall[] {
+    return apiCalls.filter((call) => call.method === "sendMessage" && call.payload.chat_id === PLAYER_ID);
+  }
+
+  async function tapTelebirr(): Promise<void> {
+    await tap("deposit:telebirr");
+    const sent = messagesToPlayer();
+    // Step 1: right after choosing Telebirr, ask for the deposit amount first.
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toBe("ማስገባት የሚፈልጉትን መጠን ከ 10 ብር ጀምሮ ያስገቡ።");
+    // No Menu button under the amount prompt; players type the amount directly.
+    expect(playerSendCalls()[0].payload.reply_markup).toBeUndefined();
+  }
+
+  /** Taps Telebirr, sends an amount, and returns the account instructions sent after it. */
+  async function openDeposit(amount = "50"): Promise<string> {
     await tap("menu:deposit");
     expect(lastTextToPlayer()).toContain("Deposit via Telebirr");
     apiCalls.length = 0;
-    await tap("deposit:telebirr");
+    await tapTelebirr();
+    apiCalls.length = 0;
+    await sendText(amount);
     const sent = messagesToPlayer();
-    // Step 1: Amharic account instructions. Step 2: ask for the deposit amount.
-    expect(sent).toHaveLength(2);
-    expect(sent[1]).toBe("ማስገባት የሚፈልጉትን መጠን ከ 10 ብር ጀምሮ ያስገቡ።");
-    // No Menu button under the 👇 arrows; players send the pasted message or amount directly.
-    for (const replyCall of apiCalls.filter(
-      (call) => call.method === "sendMessage" && call.payload.chat_id === PLAYER_ID,
-    )) {
+    // Step 2: the account details arrive only after the deposit amount is sent.
+    expect(sent).toHaveLength(1);
+    // No inline keyboard under the 👇 arrows; players paste the payment message next.
+    for (const replyCall of playerSendCalls()) {
       expect(replyCall.payload.reply_markup).toBeUndefined();
     }
     return sent[0];
   }
+
+  it("asks for the deposit amount right after Telebirr and shows account details after the amount", async () => {
+    await tap("menu:deposit");
+    expect(lastTextToPlayer()).toContain("Deposit via Telebirr");
+    apiCalls.length = 0;
+    await tapTelebirr();
+    expect(paymentRequests).toHaveLength(0);
+
+    // Invalid amount keeps the pending amount step and does not reveal account details yet.
+    apiCalls.length = 0;
+    await sendText("hello");
+    expect(lastTextToPlayer()).toContain("Enter a valid whole Birr amount");
+    expect(messagesToPlayer().join("\n")).not.toContain("Phone:");
+    expect(paymentRequests).toHaveLength(0);
+
+    apiCalls.length = 0;
+    await sendText("75");
+    const instructions = messagesToPlayer();
+    expect(instructions).toHaveLength(1);
+    expect(instructions[0]).toContain("Phone: 0922334455");
+    expect(instructions[0]).toContain("Name: Mariam Store");
+    expect(paymentRequests).toHaveLength(0);
+  });
 
   it("shows the admin-configured Telebirr account details in the Amharic instruction message", async () => {
     const instructions = await openDeposit();
@@ -258,34 +295,40 @@ describe("bot Telebirr deposit instructions", () => {
     expect(instructions).not.toContain("0912345678");
   });
 
-  it("continues to the existing amount-entry deposit request flow after the instructions", async () => {
-    await openDeposit();
+  it("creates the deposit request only after the confirmation message is pasted", async () => {
+    await openDeposit("75");
+    expect(paymentRequests).toHaveLength(0);
+
+    // A plain number or unrelated text is not accepted as proof of payment.
+    apiCalls.length = 0;
+    await sendText("75");
+    expect(lastTextToPlayer()).toContain("Paste the Telebirr payment confirmation message");
     expect(paymentRequests).toHaveLength(0);
 
     apiCalls.length = 0;
     await sendText("hello");
-    expect(lastTextToPlayer()).toContain("Paste your Telebirr payment message");
+    expect(lastTextToPlayer()).toContain("Paste the Telebirr payment confirmation message");
     expect(paymentRequests).toHaveLength(0);
 
     apiCalls.length = 0;
-    await sendText("75");
+    await sendText(TELEBIRR_CONFIRMATION);
     expect(paymentRequests).toHaveLength(1);
     expect(paymentRequests[0]).toMatchObject({
       telegramId: PLAYER_ID,
       kind: "deposit",
       method: "telebirr",
-      amount: 75,
+      // The transferred amount in the pasted confirmation is the real deposit.
+      amount: 1,
+      paymentMessage: TELEBIRR_CONFIRMATION.trim(),
     });
-    // A plain typed amount has no pasted confirmation message to forward.
-    expect(paymentRequests[0]).not.toHaveProperty("paymentMessage");
-    expect(lastTextToPlayer()).toContain("Deposit request of 75 ETB via Telebirr received");
+    expect(lastTextToPlayer()).toContain("Deposit request of 1 ETB via Telebirr received");
     expect(messagesToAdmin()).toHaveLength(1);
-    expect(messagesToAdmin()[0]).toContain("Deposit: 75 via Telebirr");
-    expect(messagesToAdmin()[0]).not.toContain("Payment confirmation");
+    expect(messagesToAdmin()[0]).toContain("Deposit: 1 via Telebirr");
+    expect(messagesToAdmin()[0]).toContain("Payment confirmation");
   });
 
   it("extracts the amount from a pasted Telebirr payment message", async () => {
-    await openDeposit();
+    await openDeposit("1250");
     apiCalls.length = 0;
     const message =
       "Dear Customer, you have successfully transferred 1,250.00 ETB to JAH BINGO (0910608343). " +
@@ -304,7 +347,7 @@ describe("bot Telebirr deposit instructions", () => {
   });
 
   it("sends the exact pasted Telebirr confirmation to admins and ignores fee/VAT/balance amounts", async () => {
-    await openDeposit();
+    await openDeposit("10");
     apiCalls.length = 0;
     await sendText(TELEBIRR_CONFIRMATION);
 
@@ -332,15 +375,15 @@ describe("bot Telebirr deposit instructions", () => {
 
   it("falls back to bot env values if the deposit-info endpoint is unavailable", async () => {
     depositInfoResponse = { status: 500, body: { error: { code: "INTERNAL", message: "boom" } } };
-    const instructions = await openDeposit();
+    const instructions = await openDeposit("25");
     expect(instructions).toContain("Phone: 0912345678");
     expect(instructions).toContain("Name: JAH BINGO");
     expect(instructions).not.toContain("FallbackAdmin");
     expect(instructions).not.toContain("t.me/");
 
     apiCalls.length = 0;
-    await sendText("25");
+    await sendText(TELEBIRR_CONFIRMATION);
     expect(paymentRequests).toHaveLength(1);
-    expect(paymentRequests[0]).toMatchObject({ kind: "deposit", method: "telebirr", amount: 25 });
+    expect(paymentRequests[0]).toMatchObject({ kind: "deposit", method: "telebirr", amount: 1 });
   });
 });
