@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useGame } from "../store/gameStore";
 import { IconClose, IconPlay } from "./Icons";
+import { GameRulesSection } from "./GameRulesSection";
 
 const RULES: ReadonlyArray<{ title: string; text: string }> = [
   {
@@ -55,7 +56,7 @@ export function RulesModal() {
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300/80">JAH BINGO</p>
             <h2 id="rules-title" className="mt-0.5 text-xl font-black text-white">
-              How to Play
+              Game Rules
             </h2>
           </div>
           <button
@@ -68,19 +69,26 @@ export function RulesModal() {
           </button>
         </div>
 
-        <ol className="mt-4 space-y-2.5">
-          {RULES.map((rule, index) => (
-            <li key={rule.title} className="flex gap-3 rounded-2xl bg-white/[0.045] p-3 ring-1 ring-white/[0.06]">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 to-orange-400 text-xs font-black text-[#2a1600]">
-                {index + 1}
-              </span>
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold text-white">{rule.title}</p>
-                <p className="mt-0.5 text-xs leading-relaxed text-white/60">{rule.text}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
+        <GameRulesSection />
+
+        <section className="mt-5 border-t border-white/10 pt-4" aria-labelledby="how-to-play-title">
+          <h3 id="how-to-play-title" className="text-sm font-black tracking-tight text-white">
+            How to Play
+          </h3>
+          <ol className="mt-2.5 space-y-2.5">
+            {RULES.map((rule, index) => (
+              <li key={rule.title} className="flex gap-3 rounded-2xl bg-white/[0.045] p-3 ring-1 ring-white/[0.06]">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 to-orange-400 text-xs font-black text-[#2a1600]">
+                  {index + 1}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-extrabold text-white">{rule.title}</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-white/60">{rule.text}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
 
         <button
           type="button"

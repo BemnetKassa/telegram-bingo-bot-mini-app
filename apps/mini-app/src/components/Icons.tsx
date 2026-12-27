@@ -227,6 +227,44 @@ export function IconShield(props: IconProps) {
   );
 }
 
+export function IconArrowRight(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4.5 12h15" />
+      <path d="m13 5.5 6.5 6.5-6.5 6.5" />
+    </Svg>
+  );
+}
+
+export function IconArrowDown(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12 4.5v15" />
+      <path d="m5.5 13 6.5 6.5 6.5-6.5" />
+    </Svg>
+  );
+}
+
+export function IconArrowDownRight(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5.5 5.5 18.5 18.5" />
+      <path d="M9 18.5h9.5V9" />
+    </Svg>
+  );
+}
+
+export function IconCorners(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 9V4h5" />
+      <path d="M15 4h5v5" />
+      <path d="M20 15v5h-5" />
+      <path d="M9 20H4v-5" />
+    </Svg>
+  );
+}
+
 export function IconLogout(props: IconProps) {
   return (
     <Svg {...props}>
