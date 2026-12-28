@@ -6,7 +6,9 @@ import {
   MAX_CARTELAS_PER_PLAYER,
   findWinningPatterns,
   generateCartela,
+  houseFeeFor,
   marksFromCalled,
+  prizePoolFor,
   type BingoActionResult,
   type BingoCard,
   type BingoClaimResult,
@@ -117,7 +119,10 @@ interface TableRt {
   reservations: Map<string, Reservation>;
   players: PlayerRt[];
   leftUserIds: Set<string>;
+  /** Prize pool paid to winners: gross stakes minus the 20% app fee. */
   derash: number;
+  /** App profit kept from this round's stakes (20% of gross stakes). */
+  rake: number;
   /** Every winner of the finished round (shared Derash split between them). */
   winners: WinnerRt[];
   /** True while calls are frozen and additional valid claims are collected. */
@@ -214,6 +219,7 @@ export class BingoEngine {
         players: [],
         leftUserIds: new Set(),
         derash: 0,
+        rake: 0,
         winners: [],
         claiming: false,
         pendingWinners: [],
@@ -278,7 +284,7 @@ export class BingoEngine {
           [now, round.id],
         );
         await tx.query(
-          "UPDATE bingo_rounds SET phase = 'finished', finished_at = $1, winner_name = COALESCE(winner_name, 'Round cancelled') WHERE id = $2 AND phase IN ('registration', 'live')",
+          "UPDATE bingo_rounds SET phase = 'finished', finished_at = $1, derash = 0, rake = 0, winner_name = COALESCE(winner_name, 'Round cancelled') WHERE id = $2 AND phase IN ('registration', 'live')",
           [now, round.id],
         );
       });
@@ -365,6 +371,7 @@ export class BingoEngine {
     table.players = [];
     table.leftUserIds.clear();
     table.derash = 0;
+    table.rake = 0;
     table.winners = [];
     table.claiming = false;
     table.pendingWinners = [];
@@ -460,7 +467,10 @@ export class BingoEngine {
     table.players = accepted;
     table.leftUserIds.clear();
     const totalCartelas = accepted.reduce((sum, player) => sum + player.cartelas.length, 0) + table.bots.length;
-    table.derash = totalCartelas * table.stake;
+    const grossStake = totalCartelas * table.stake;
+    // App profit: 20% (2 ETB out of every 10 ETB stake). The rest is the Derash.
+    table.rake = houseFeeFor(grossStake);
+    table.derash = prizePoolFor(grossStake);
     table.liveStartedAt = this.now();
     table.phase = "live";
     table.called = [];
@@ -482,8 +492,8 @@ export class BingoEngine {
       try {
         await this.db.transaction(async (tx) => {
           await tx.query(
-            "UPDATE bingo_rounds SET phase = 'live', live_started_at = $1, derash = $2 WHERE id = $3",
-            [new Date(table.liveStartedAt as number), table.derash, table.roundId],
+            "UPDATE bingo_rounds SET phase = 'live', live_started_at = $1, derash = $2, rake = $3 WHERE id = $4",
+            [new Date(table.liveStartedAt as number), table.derash, table.rake, table.roundId],
           );
           for (const player of accepted) {
             for (const cartela of player.cartelas) {
@@ -668,15 +678,18 @@ export class BingoEngine {
       try {
         await this.db.transaction(async (tx) => {
           const now = new Date(finishedAt);
+          // Refunded no-winner rounds keep zero app fee; the fee is only kept on settled rounds.
+          const rake = winners.length > 0 ? table.rake : 0;
           await tx.query(
             `UPDATE bingo_rounds
-             SET phase = 'finished', finished_at = $1, called_numbers = $2, derash = $3,
-                 winner_user_id = $4, winner_name = $5, winner_cartela = $6, winner_pattern = $7, winner_prize = $8
-             WHERE id = $9`,
+             SET phase = 'finished', finished_at = $1, called_numbers = $2, derash = $3, rake = $4,
+                 winner_user_id = $5, winner_name = $6, winner_cartela = $7, winner_pattern = $8, winner_prize = $9
+             WHERE id = $10`,
             [
               now,
               called,
               table.derash,
+              rake,
               primary?.userId ?? null,
               primary?.name ?? null,
               primary?.cartela ?? null,

@@ -122,7 +122,8 @@ describe("MockGameService lifecycle", () => {
     const live = service.getState();
     expect(live.phase).toBe("live");
     expect(live.players.filter((p) => p.isYou).map((p) => p.cartela)).toEqual([first, second]);
-    expect(live.derash).toBe(live.players.length * 10);
+    // 20% app fee (2 ETB per 10 ETB stake) leaves 8 ETB per cartela in the Derash.
+    expect(live.derash).toBe(live.players.length * 8);
 
     // No more joining once the round is live.
     service.selectCartela(1);

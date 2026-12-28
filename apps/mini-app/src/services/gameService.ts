@@ -5,6 +5,7 @@ import {
   findWinningPatterns,
   generateCartela,
   marksFromCalled,
+  prizePoolFor,
   type BingoCard,
 } from "../utils/bingo";
 
@@ -51,7 +52,7 @@ export interface RoundState {
   players: MockPlayer[];
   /** The current user's joined cartelas for this round (up to two). */
   playerCartelas: number[];
-  /** Prize pool: stake x cartelas in the live round. */
+  /** Prize pool: gross stakes minus the 20% app fee (8 ETB per 10 ETB cartela). */
   derash: number;
   winner: RoundWinner | null;
   /** All winners of the finished round (one entry per winning cartela). */
@@ -418,7 +419,7 @@ export class MockGameService implements GameService {
       nextRoundAt: null,
       called: [],
       players,
-      derash: this.state.stake * players.length,
+      derash: prizePoolFor(this.state.stake * players.length),
       winner: null,
       winners: [],
     };

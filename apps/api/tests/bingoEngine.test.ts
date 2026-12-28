@@ -74,9 +74,10 @@ describe("BingoEngine rules", () => {
     }
     expect(state.phase).toBe("finished");
     expect(state.called).toHaveLength(75);
-    // The first complete line (row, column or diagonal) wins the 10 ETB prize.
-    // A pending bot claim timer is honoured even when the 75th ball is called.
-    expect(state.winner).toMatchObject({ kind: "other", prize: 10 });
+    // The first complete line (row, column or diagonal) wins the Derash: 10 ETB
+    // gross minus the 20% app fee (2 ETB) = 8 ETB. A pending bot claim timer is
+    // honoured even when the 75th ball is called.
+    expect(state.winner).toMatchObject({ kind: "other", prize: 8 });
     expect(state.winner?.pattern).toMatch(LINE_PATTERN);
     expect(state.winner?.cartela).toEqual(expect.any(Number));
   }, 15_000);
@@ -117,9 +118,14 @@ describe("BingoEngine rules", () => {
       state = local.getRoundState(10, login.user.id);
     }
     expect(state.phase).toBe("finished");
-    expect(state.winner).toMatchObject({ kind: "other", prize: 20 });
+    // 10 ETB human + 10 ETB bot seat = 20 ETB gross; app keeps 2 ETB per stake (4 ETB).
+    expect(state.winner).toMatchObject({ kind: "other", prize: 16 });
     expect(state.winner?.pattern).toMatch(LINE_PATTERN);
-    expect(state.derash).toBe(20);
+    expect(state.derash).toBe(16);
+    const round = await db.query<{ derash: number; rake: number }>(
+      "SELECT derash, rake FROM bingo_rounds ORDER BY round_no DESC LIMIT 1",
+    );
+    expect(round.rows[0]).toMatchObject({ derash: 16, rake: 4 });
     expect(state.finishedAt).not.toBeNull();
     expect(state.nextRoundAt).toBe((state.finishedAt as number) + 2_000);
 
@@ -185,7 +191,8 @@ describe("BingoEngine rules", () => {
     const live = local.getRoundState(10, login.user.id);
     expect(live.phase).toBe("live");
     expect(live.playerCartelas).toEqual([free[0], free[2]]);
-    expect(live.derash).toBe(MAX_CARTELAS_PER_PLAYER * 10);
+    // 20 ETB gross stakes minus 20% app fee (4 ETB) = 16 ETB Derash.
+    expect(live.derash).toBe(MAX_CARTELAS_PER_PLAYER * 8);
 
     const owned = [free[0], free[2]];
     const cards = owned.map((cartela) => generateCartela(cartela));
@@ -207,7 +214,7 @@ describe("BingoEngine rules", () => {
     const { cartela, pattern } = target as { cartela: number; pattern: string };
 
     const claim = await local.claimBingo(login.user.id, 10, pattern, cartela);
-    expect(claim).toMatchObject({ ok: true, prize: 20, pattern });
+    expect(claim).toMatchObject({ ok: true, prize: 16, pattern });
 
     const finished = local.getRoundState(10, login.user.id);
     expect(finished.phase).toBe("finished");
@@ -216,7 +223,7 @@ describe("BingoEngine rules", () => {
       name: "TwoCards",
       cartela,
       pattern,
-      prize: 20,
+      prize: 16,
     });
 
     const entries = await db.query<{ cartela: number; status: string; prize: number }>(
@@ -228,20 +235,20 @@ describe("BingoEngine rules", () => {
     expect(entries.rows).toHaveLength(2);
     for (const entry of entries.rows) {
       if (Number(entry.cartela) === cartela) {
-        expect(entry).toMatchObject({ status: "won", prize: 20 });
+        expect(entry).toMatchObject({ status: "won", prize: 16 });
       } else {
         expect(entry).toMatchObject({ status: "lost", prize: 0 });
       }
     }
 
-    // 20 ETB starting (10 Play bonus + 10 Main top-up) - 20 ETB buy-in + 20 ETB prize.
-    // Entries drain Play first then Main; the prize is credited to the withdrawable Main Wallet.
+    // 20 ETB starting (10 Play bonus + 10 Main top-up) - 20 ETB buy-in + 16 ETB prize.
+    // The app keeps 4 ETB (20% of 20 ETB stakes); prize goes to the withdrawable Main Wallet.
     const balance = await db.query<{ balance: number; play_balance: number }>(
       "SELECT balance, play_balance FROM wallets WHERE user_id = $1",
       [login.user.id],
     );
     expect(Number(balance.rows[0].play_balance)).toBe(0);
-    expect(Number(balance.rows[0].balance)).toBe(20);
+    expect(Number(balance.rows[0].balance)).toBe(16);
   }, 15_000);
 
   it("uses full names and splits the Derash when two players claim in the same window", async () => {
@@ -281,7 +288,8 @@ describe("BingoEngine rules", () => {
     await wait(140);
     const live = local.getRoundState(10, first.user.id);
     expect(live.phase).toBe("live");
-    expect(live.derash).toBe(20);
+    // Two 10 ETB stakes: app keeps 4 ETB (20%), 16 ETB goes to the Derash.
+    expect(live.derash).toBe(16);
 
     const firstCard = generateCartela(free[0]);
     const secondCard = generateCartela(free[1]);
@@ -296,8 +304,8 @@ describe("BingoEngine rules", () => {
           local.claimBingo(first.user.id, 10, firstPatterns[0].label, free[0]),
           local.claimBingo(second.user.id, 10, secondPatterns[0].label, free[1]),
         ]);
-        expect(firstClaim).toMatchObject({ ok: true, prize: 10, pattern: firstPatterns[0].label });
-        expect(secondClaim).toMatchObject({ ok: true, prize: 10, pattern: secondPatterns[0].label });
+        expect(firstClaim).toMatchObject({ ok: true, prize: 8, pattern: firstPatterns[0].label });
+        expect(secondClaim).toMatchObject({ ok: true, prize: 8, pattern: secondPatterns[0].label });
 
         const firstView = local.getRoundState(10, first.user.id);
         const secondView = local.getRoundState(10, second.user.id);
@@ -308,14 +316,14 @@ describe("BingoEngine rules", () => {
           name: "Abebe Kebede",
           cartela: free[0],
           pattern: firstPatterns[0].label,
-          prize: 10,
+          prize: 8,
         });
         expect(firstView.winners?.[1]).toMatchObject({
           kind: "other",
           name: "Sara Tesfaye",
           cartela: free[1],
           pattern: secondPatterns[0].label,
-          prize: 10,
+          prize: 8,
         });
         expect(secondView.winners?.[0]).toMatchObject({
           kind: "other",
@@ -327,7 +335,7 @@ describe("BingoEngine rules", () => {
           name: "Sara Tesfaye",
           cartela: free[1],
         });
-        expect(firstView.winner).toMatchObject({ name: "Abebe Kebede", prize: 10 });
+        expect(firstView.winner).toMatchObject({ name: "Abebe Kebede", prize: 8 });
 
         const entries = await db.query<{ user_id: string; cartela: number; status: string; prize: number }>(
           `SELECT user_id, cartela, status, prize FROM bingo_entries
@@ -336,7 +344,7 @@ describe("BingoEngine rules", () => {
         );
         expect(entries.rows).toHaveLength(2);
         for (const entry of entries.rows) {
-          expect(entry).toMatchObject({ status: "won", prize: 10 });
+          expect(entry).toMatchObject({ status: "won", prize: 8 });
         }
         const balances = await db.query<{ user_id: string; balance: number; play_balance: number }>(
           "SELECT user_id, balance, play_balance FROM wallets WHERE user_id IN ($1, $2)",
@@ -345,9 +353,10 @@ describe("BingoEngine rules", () => {
         const byUser = new Map(
           balances.rows.map((row) => [row.user_id, { balance: Number(row.balance), play: Number(row.play_balance) }]),
         );
-        // Both players' 10 ETB Play bonuses funded their entries; each 10 ETB share of the Derash lands in Main.
-        expect(byUser.get(first.user.id)).toEqual({ balance: 10, play: 0 });
-        expect(byUser.get(second.user.id)).toEqual({ balance: 10, play: 0 });
+        // Both players' 10 ETB Play bonuses funded their entries; each 8 ETB share of the
+        // 16 ETB Derash lands in Main (the app keeps the other 4 ETB as its 20% fee).
+        expect(byUser.get(first.user.id)).toEqual({ balance: 8, play: 0 });
+        expect(byUser.get(second.user.id)).toEqual({ balance: 8, play: 0 });
         return;
       }
       await wait(2);

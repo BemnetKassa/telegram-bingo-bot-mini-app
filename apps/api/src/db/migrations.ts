@@ -251,6 +251,12 @@ const PAYMENT_MESSAGE_SQL = `
 ALTER TABLE payment_requests ADD COLUMN IF NOT EXISTS payment_message TEXT;
 `;
 
+const HOUSE_FEE_SQL = `
+-- App profit on each round: 20% of gross stakes (2 ETB per 10 ETB cartela).
+-- derash stores the remaining prize pool actually paid to winners.
+ALTER TABLE bingo_rounds ADD COLUMN IF NOT EXISTS rake INTEGER NOT NULL DEFAULT 0;
+`;
+
 export const migrations: Migration[] = [
   { id: "001_init", sql: INIT_SQL },
   { id: "002_phone_and_payments", sql: PAYMENTS_SQL },
@@ -259,6 +265,7 @@ export const migrations: Migration[] = [
   { id: "005_play_and_main_wallets", sql: PLAY_AND_MAIN_WALLETS_SQL },
   { id: "006_deposit_info", sql: DEPOSIT_INFO_SQL },
   { id: "007_payment_message", sql: PAYMENT_MESSAGE_SQL },
+  { id: "008_house_fee", sql: HOUSE_FEE_SQL },
 ];
 
 export async function migrate(db: Db): Promise<void> {

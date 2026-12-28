@@ -6,7 +6,7 @@ import { GameRulesSection } from "./GameRulesSection";
 const RULES: ReadonlyArray<{ title: string; text: string }> = [
   {
     title: "One 10 ETB table",
-    text: "Every round costs 10 ETB per cartela. Your stake feeds the Derash prize pool.",
+    text: "Every round costs 10 ETB per cartela. The app keeps a 2 ETB (20%) service fee, and the remaining 8 ETB goes into the Derash prize pool.",
   },
   {
     title: "Pick up to 2 cartelas",
@@ -18,7 +18,7 @@ const RULES: ReadonlyArray<{ title: string; text: string }> = [
   },
   {
     title: "Complete one line to win",
-    text: "Complete any single row, column or diagonal (the FREE centre counts), then tap BINGO! to win the Derash. The first complete line wins the round.",
+    text: "Complete any single row, column or diagonal (the FREE centre counts), then tap BINGO! to win the Derash (80% of all stakes). The first complete line wins the round.",
   },
   {
     title: "Watching is allowed",

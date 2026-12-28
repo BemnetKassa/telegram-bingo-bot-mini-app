@@ -1,7 +1,7 @@
 import { useGame } from "../store/gameStore";
 import type { RoundState, RoundWinner } from "../services/gameService";
 import { useNow } from "../lib/hooks";
-import { ballLabel, colorForBall, findWinningPatterns, patternCellKeys } from "../utils/bingo";
+import { ballLabel, colorForBall, findWinningPatterns, patternCellKeys, prizePoolFor } from "../utils/bingo";
 import { formatNumber } from "../utils/format";
 import { InfoCard } from "../components/InfoCard";
 import { MasterBoard } from "../components/MasterBoard";
@@ -192,7 +192,7 @@ export function LiveGameScreen() {
     round.players.length > 0
       ? round.players.length
       : Object.keys(round.botCartelas).length + owned.length;
-  const derash = round.derash > 0 ? round.derash : round.stake * Math.max(1, playersCount);
+  const derash = round.derash > 0 ? round.derash : prizePoolFor(round.stake * Math.max(1, playersCount));
 
   const isPlayer = owned.length > 0 && card !== null;
   const live = round.phase === "live";
