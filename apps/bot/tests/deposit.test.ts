@@ -275,7 +275,7 @@ describe("bot Telebirr deposit instructions", () => {
     const instructions = messagesToPlayer();
     expect(instructions).toHaveLength(1);
     expect(instructions[0]).toContain("ያስገቡትን 75 ብር ከታች ባለው ቁጥር ይላኩ");
-    expect(instructions[0]).toContain("Phone: 0922334455");
+    expect(instructions[0]).toContain("Phone: <code>0922334455</code>");
     expect(instructions[0]).toContain("Name: Mariam Store");
     expect(paymentRequests).toHaveLength(0);
   });
@@ -283,11 +283,14 @@ describe("bot Telebirr deposit instructions", () => {
   it("shows the admin-configured Telebirr account details in the Amharic instruction message", async () => {
     const instructions = await openDeposit();
     expect(instructions).toContain("የሚያጋጥማቹ የክፍያ ችግር:");
-    expect(instructions).not.toContain("t.me/");
-    expect(instructions).not.toContain("@MARIAM_6921");
+    // Support comes immediately after the payment-problem heading.
+    expect(instructions).toContain(
+      'የሚያጋጥማቹ የክፍያ ችግር:\nSupport: <a href="https://t.me/MARIAM_6921">@MARIAM_6921</a>',
+    );
     expect(instructions).toContain("ያስገቡትን 50 ብር ከታች ባለው ቁጥር ይላኩ");
     expect(instructions).not.toContain("ከ 10 ብር ጀምሮ");
-    expect(instructions).toContain("Phone: 0922334455");
+    // The phone is wrapped in <code> so tapping it copies on mobile Telegram.
+    expect(instructions).toContain("Phone: <code>0922334455</code>");
     expect(instructions).toContain("Name: Mariam Store");
     expect(instructions).toContain("Name: Mariam Store\n\nየከፈሉበትን አጭር");
     expect(instructions).toContain(
@@ -464,10 +467,9 @@ describe("bot Telebirr deposit instructions", () => {
   it("falls back to bot env values if the deposit-info endpoint is unavailable", async () => {
     depositInfoResponse = { status: 500, body: { error: { code: "INTERNAL", message: "boom" } } };
     const instructions = await openDeposit("25");
-    expect(instructions).toContain("Phone: 0912345678");
+    expect(instructions).toContain("Phone: <code>0912345678</code>");
     expect(instructions).toContain("Name: JAH BINGO");
-    expect(instructions).not.toContain("FallbackAdmin");
-    expect(instructions).not.toContain("t.me/");
+    expect(instructions).toContain('Support: <a href="https://t.me/FallbackAdmin">@FallbackAdmin</a>');
 
     apiCalls.length = 0;
     await sendText(TELEBIRR_CONFIRMATION);

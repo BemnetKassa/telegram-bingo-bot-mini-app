@@ -14,7 +14,7 @@ export interface DepositInfoView {
 export interface DepositInfoInput {
   accountPhone: string;
   accountName: string;
-  /** Optional: kept for backward compatibility; the bot no longer shows it. */
+  /** Optional: shown as the support contact in the bot deposit instructions. */
   supportUsername?: string;
 }
 

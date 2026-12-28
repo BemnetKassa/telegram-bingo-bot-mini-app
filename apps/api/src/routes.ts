@@ -599,7 +599,7 @@ export function createApiRouter(db: Db, config: AppConfig, engine: GameEngine, b
   const depositInfoSchema = z.object({
     accountPhone: z.string().min(1).max(40),
     accountName: z.string().min(1).max(120),
-    // Legacy optional field; the admin UI and bot no longer use it.
+    // Optional field; the bot shows it as the support contact in deposit instructions.
     supportUsername: z.string().min(1).max(120).optional(),
   });
 

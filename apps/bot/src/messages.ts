@@ -56,7 +56,7 @@ export interface BotMessages {
   depositTitle: string;
   depositChoose: string;
   methodLabels: { telebirr: string; cbebirr: string; manual: string };
-  depositAccount: (phone: string, accountName: string, amount: number) => string;
+  depositAccount: (phone: string, accountName: string, amount: number, supportUsername: string) => string;
   depositNoAccount: (methodLabel: string) => string;
   depositAskAmount: string;
   amountInvalid: string;
@@ -224,11 +224,14 @@ const en: BotMessages = {
   depositTitle: "💳 <b>Deposit via Telebirr</b>",
   depositChoose: "Deposit via Telebirr:",
   methodLabels: { telebirr: "Telebirr", cbebirr: "CBE Birr", manual: "Manual" },
-  depositAccount: (phone, accountName, amount) =>
+  depositAccount: (phone, accountName, amount, supportUsername) =>
     [
       "የሚያጋጥማቹ የክፍያ ችግር:",
+      ...(supportUsername
+        ? [`Support: <a href="https://t.me/${supportUsername}">@${supportUsername}</a>`]
+        : []),
       `ያስገቡትን ${amount.toLocaleString("en-US")} ብር ከታች ባለው ቁጥር ይላኩ`,
-      `Phone: ${phone}`,
+      `Phone: <code>${phone}</code>`,
       `Name: ${accountName}`,
       "",
       "የከፈሉበትን አጭር የጹሁፍ መልዕክት(message) copy በማድረግ እዚ ላይ Past አድርገው ያስገቡና ይላኩት👇👇👇",
@@ -412,11 +415,14 @@ const am: BotMessages = {
   depositTitle: "💳 <b>በቴሌብር ገንዘብ ማስገባት</b>",
   depositChoose: "በቴሌብር ገንዘብ ያስገቡ፦",
   methodLabels: { telebirr: "ቴሌብር", cbebirr: "ሲቢኢ ብር", manual: "በእጅ" },
-  depositAccount: (phone, accountName, amount) =>
+  depositAccount: (phone, accountName, amount, supportUsername) =>
     [
       "የሚያጋጥማቹ የክፍያ ችግር:",
+      ...(supportUsername
+        ? [`Support: <a href="https://t.me/${supportUsername}">@${supportUsername}</a>`]
+        : []),
       `ያስገቡትን ${amount.toLocaleString("en-US")} ብር ከታች ባለው ቁጥር ይላኩ`,
-      `Phone: ${phone}`,
+      `Phone: <code>${phone}</code>`,
       `Name: ${accountName}`,
       "",
       "የከፈሉበትን አጭር የጹሁፍ መልዕክት(message) copy በማድረግ እዚ ላይ Past አድርገው ያስገቡና ይላኩት👇👇👇",

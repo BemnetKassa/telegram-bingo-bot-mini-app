@@ -138,7 +138,7 @@ export interface DepositInfoView {
 export interface DepositInfoInput {
   accountPhone: string;
   accountName: string;
-  /** Optional legacy field; the bot no longer shows a support username. */
+  /** Optional support username shown in the bot deposit instructions. */
   supportUsername?: string;
 }
 

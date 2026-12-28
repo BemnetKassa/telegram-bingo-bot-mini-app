@@ -1007,6 +1007,16 @@ export function createBot(config: BotConfig): Telegraf {
           // Admin-edited values from the API win; env values keep the bot working until then.
           const account = (info?.accountPhone ?? "").trim() || config.telebirrNumber || "";
           const accountName = (info?.accountName ?? "").trim() || "JAH BINGO";
+          const supportCandidate = (
+            (info?.supportUsername ?? "").trim() ||
+            config.adminUsername ||
+            config.supportContact?.replace(/^@+/, "") ||
+            config.botUsername ||
+            ""
+          )
+            .replace(/^@+/, "")
+            .trim();
+          const supportUsername = /^[A-Za-z0-9_]{3,32}$/.test(supportCandidate) ? supportCandidate : "";
           if (!account) {
             pending.delete(from.id);
             await ctx.reply(m.depositNoAccount(m.methodLabels[action.method]), {
@@ -1024,9 +1034,12 @@ export function createBot(config: BotConfig): Telegraf {
           // Step 2: after the amount is chosen, show the Telebirr account details.
           // No inline button here: the 👇 arrows point at the chat input box, where
           // the player pastes the payment confirmation message next.
-          await ctx.reply(m.depositAccount(escapeHtml(account), escapeHtml(accountName), amount), {
-            parse_mode: "HTML",
-          });
+          await ctx.reply(
+            m.depositAccount(escapeHtml(account), escapeHtml(accountName), amount, supportUsername),
+            {
+              parse_mode: "HTML",
+            },
+          );
         } catch (err) {
           await replyError(ctx, m, err);
         }
