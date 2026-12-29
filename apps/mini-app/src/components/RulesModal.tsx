@@ -9,8 +9,8 @@ const RULES: ReadonlyArray<{ title: string; text: string }> = [
     text: "Every round costs 10 ETB per cartela. The app keeps a 2 ETB (20%) service fee, and the remaining 8 ETB goes into the Derash prize pool.",
   },
   {
-    title: "Pick up to 2 cartelas",
-    text: "Before the countdown hits 0 s, tap one or two available numbers from the grid. Orange cartelas are already taken by other players; bright green is yours. Each cartela costs 10 ETB (20 ETB for two).",
+    title: "Pick up to 3 cartelas",
+    text: "Before the countdown hits 0 s, tap one, two or three available numbers from the grid. Orange cartelas are already taken by other players; bright green is yours. Each cartela costs 10 ETB (30 ETB for three).",
   },
   {
     title: "Mark your numbers",
@@ -22,7 +22,7 @@ const RULES: ReadonlyArray<{ title: string; text: string }> = [
   },
   {
     title: "Watching is allowed",
-    text: "If a round is already in progress you can watch the board, wait for the next round, and join it with up to two cartelas.",
+    text: "If a round is already in progress you can watch the board, wait for the next round, and join it with up to three cartelas.",
   },
 ];
 

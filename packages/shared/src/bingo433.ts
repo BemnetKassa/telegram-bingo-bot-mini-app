@@ -13,8 +13,8 @@ import type { BingoCard } from "./types";
 export const BALL_MAX = 75;
 /** Cartelas 1..600 are selectable in the lobby grid. */
 export const CARTELA_COUNT = 600;
-/** A player may hold at most two cartelas in one round. */
-export const MAX_CARTELAS_PER_PLAYER = 2;
+/** A player may hold at most three cartelas in one round. */
+export const MAX_CARTELAS_PER_PLAYER = 3;
 
 export type BingoMarks = boolean[][];
 

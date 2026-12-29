@@ -51,7 +51,7 @@ export interface GameStoreState {
   /** Main Wallet: winnings + pre-split balances. Withdrawable when requirements are met. */
   mainBalance: number;
   stake: Stake;
-  /** Cartelas selected (or reserved) in the current registration window, up to 2. */
+  /** Cartelas selected (or reserved) in the current registration window, up to 3. */
   selectedCartelas: number[];
   /** Cartela currently shown on the live screen (one of round.playerCartelas). */
   activeCartela: number | null;

@@ -193,7 +193,7 @@ export function CartelaScreen() {
         <p className="mt-3 text-center text-[10px] font-medium leading-relaxed text-white/40">
           {selected.length > 0
             ? `${selected.length} cartela${selected.length > 1 ? "s" : ""} selected • ${selected.length * round.stake} ETB will be deducted when the countdown ends.${atLimit ? " Deselect one to swap." : ""}`
-            : "Pick up to 2 available cartelas (10 ETB each). If you don't pick one, you'll watch the round only."}
+            : `Pick up to ${MAX_CARTELAS_PER_PLAYER} available cartelas (10 ETB each). If you don't pick one, you'll watch the round only.`}
         </p>
       </section>
     </div>

@@ -50,7 +50,7 @@ export interface RoundState {
   /** Cartela number -> holder name for cartelas taken by other players. */
   botCartelas: Record<number, string>;
   players: MockPlayer[];
-  /** The current user's joined cartelas for this round (up to two). */
+  /** The current user's joined cartelas for this round (up to three). */
   playerCartelas: number[];
   /** Prize pool: gross stakes minus the 20% app fee (8 ETB per 10 ETB cartela). */
   derash: number;

@@ -66,7 +66,7 @@ services:
       - key: SUPPORT_CHAT_ID
         sync: false
       - key: SUPPORT_CONTACT
-        value: "@JAHBingoo_bot"
+        value: "@JAHBingo_support"
       - key: ADMIN_USERNAME
         value: JAHBingoo_bot
       - key: TELEBIRR_NUMBER

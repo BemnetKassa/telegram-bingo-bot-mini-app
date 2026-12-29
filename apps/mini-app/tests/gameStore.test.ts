@@ -429,7 +429,7 @@ describe("GameStore resume & real-time sync", () => {
     expect(store.getState().selectedCartelas).toEqual([]);
   });
 
-  it("caps selection at two cartelas and sends a null clear from backToLobby", () => {
+  it("caps selection at three cartelas and sends a null clear from backToLobby", () => {
     const service = new FakeGameService();
     store = new GameStore({ profile: PROFILE, balance: 500, service });
     service.emitState({
@@ -445,15 +445,17 @@ describe("GameStore resume & real-time sync", () => {
     store.selectCartela(38);
     store.selectCartela(12);
     store.selectCartela(15);
-    expect(store.getState().selectedCartelas).toEqual([38, 12]);
-    expect(service.selections).toEqual([38, 12]);
+    expect(store.getState().selectedCartelas).toEqual([38, 12, 15]);
+    store.selectCartela(41);
+    expect(store.getState().selectedCartelas).toEqual([38, 12, 15]);
+    expect(service.selections).toEqual([38, 12, 15]);
     expect(store.getState().toast).toMatchObject({ tone: "info" });
-    expect(store.getState().toast?.text).toContain("2 cartelas");
+    expect(store.getState().toast?.text).toContain("3 cartelas");
 
     store.backToLobby();
     expect(store.getState().view).toBe("lobby");
     expect(store.getState().selectedCartelas).toEqual([]);
-    expect(service.selections).toEqual([38, 12, null]);
+    expect(service.selections).toEqual([38, 12, 15, null]);
   });
 
   it("re-arms the winner announcement for each new finished round until dismissed", () => {
@@ -510,7 +512,7 @@ describe("GameStore resume & real-time sync", () => {
     expect(store.getState().round.winner).toMatchObject({ name: "Sara", cartela: 7 });
   });
 
-  it("holds two live cartelas, switches the active card and auto-claims a winning cartela", async () => {
+  it("holds multiple live cartelas, switches the active card and auto-claims a winning cartela", async () => {
     const service = new FakeGameService();
     store = new GameStore({ profile: PROFILE, balance: 500, service });
     const cardA = generateCartela(38);

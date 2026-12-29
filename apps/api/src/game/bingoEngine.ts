@@ -28,7 +28,7 @@ import { creditRefund, debitBuyIn, moveCoins } from "../services/wallet";
  * Server-authoritative JAH BINGO game engine.
  *
  * One stake table (Play 10 ETB) runs a continuous loop: registration
- * (countdown + up to two cartela reservations per player) -> live (random
+ * (countdown + up to three cartela reservations per player) -> live (random
  * calls every ~3-4s; the first complete line wins the Derash) -> finished
  * (result pause + winner screen) -> next registration.
  *

@@ -22,9 +22,9 @@ function blankMarks(): Marks {
 }
 
 describe("deterministic cartela generation", () => {
-  it("uses the 600-cartela pool and the 2-cartela per-round limit", () => {
+  it("uses the 600-cartela pool and the 3-cartela per-round limit", () => {
     expect(CARTELA_COUNT).toBe(600);
-    expect(MAX_CARTELAS_PER_PLAYER).toBe(2);
+    expect(MAX_CARTELAS_PER_PLAYER).toBe(3);
   });
 
   it("Cartela #38 always produces the exact same card", () => {

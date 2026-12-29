@@ -84,9 +84,9 @@ describe("MockGameService lifecycle", () => {
     service.dispose();
   });
 
-  it("selects free cartelas, enforces the two-cartela limit, rejects taken ones and clears the selection", () => {
+  it("selects free cartelas, enforces the three-cartela limit, rejects taken ones and clears the selection", () => {
     const service = makeService();
-    const [first, second, third] = freeCartelas(service, 3);
+    const [first, second, third, fourth] = freeCartelas(service, 4);
     const taken = Number(Object.keys(service.getState().botCartelas)[0]);
 
     service.selectCartela(taken);
@@ -96,16 +96,19 @@ describe("MockGameService lifecycle", () => {
     expect(service.getState().playerCartelas).toEqual([first]);
 
     service.selectCartela(second);
-    expect(service.getState().playerCartelas).toEqual([first, second]);
+    service.selectCartela(third);
+    expect(service.getState().playerCartelas).toEqual([first, second, third]);
     expect(service.getState().playerCartelas).toHaveLength(MAX_CARTELAS_PER_PLAYER);
 
-    // A third cartela is ignored while two are already held.
-    service.selectCartela(third);
-    expect(service.getState().playerCartelas).toEqual([first, second]);
+    // A fourth cartela is ignored while three are already held.
+    service.selectCartela(fourth);
+    expect(service.getState().playerCartelas).toEqual([first, second, third]);
 
     // Selecting an owned cartela toggles it off, freeing a slot.
     service.selectCartela(first);
-    expect(service.getState().playerCartelas).toEqual([second]);
+    expect(service.getState().playerCartelas).toEqual([second, third]);
+    service.selectCartela(fourth);
+    expect(service.getState().playerCartelas).toEqual([second, third, fourth]);
 
     service.selectCartela(null);
     expect(service.getState().playerCartelas).toEqual([]);

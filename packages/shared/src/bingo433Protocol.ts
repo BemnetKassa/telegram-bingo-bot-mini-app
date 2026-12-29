@@ -36,7 +36,7 @@ export interface BingoRoundState {
   /** Cartela number -> holder name for every cartela NOT held by the viewer. */
   takenCartelas: Record<number, string>;
   players: BingoPlayerView[];
-  /** Viewer's reserved/joined cartelas (at most two), or [] when watching. */
+  /** Viewer's reserved/joined cartelas (at most three), or [] when watching. */
   playerCartelas: number[];
   /** Epoch ms when the next registration window opens (finished phase only). */
   nextRoundAt: number | null;

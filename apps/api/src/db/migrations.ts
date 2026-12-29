@@ -213,8 +213,8 @@ const BINGO433_RULES_SQL = `
 ALTER TABLE bingo_entries DROP CONSTRAINT IF EXISTS bingo_entries_cartela_check;
 ALTER TABLE bingo_entries ADD CONSTRAINT bingo_entries_cartela_check CHECK (cartela BETWEEN 1 AND 600);
 
--- A player may hold up to two cartelas per round, so the entry identity is
--- (round, player, cartela) instead of (round, player).
+-- A player may hold multiple cartelas per round (currently up to three), so
+-- the entry identity is (round, player, cartela) instead of (round, player).
 ALTER TABLE bingo_entries DROP CONSTRAINT IF EXISTS bingo_entries_pkey;
 ALTER TABLE bingo_entries ADD PRIMARY KEY (round_id, user_id, cartela);
 `;
