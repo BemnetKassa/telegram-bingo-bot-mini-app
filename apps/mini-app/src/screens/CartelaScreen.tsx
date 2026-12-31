@@ -24,6 +24,9 @@ export function CartelaScreen() {
   const takenCount = Object.keys(taken).length + selected.length;
   const card = useMemo(() => (preview !== null ? generateCartela(preview) : null), [preview]);
   const atLimit = selected.length >= MAX_CARTELAS_PER_PLAYER;
+  const nextCartelas = selected.length + 1;
+  const nextCost = nextCartelas * round.stake;
+  const lowBalance = !atLimit && state.balance < nextCost;
 
   const toggle = (n: number) => {
     if (!selected.includes(n)) setPreviewChoice(n);
@@ -65,6 +68,16 @@ export function CartelaScreen() {
         <InfoCard label="Stake" value={`${round.stake} ETB`} tone="cyan" valueClassName="text-[11px]" />
         <InfoCard label="Starts In" value={`${seconds} s`} tone="gold" valueClassName="text-[13px]" />
       </div>
+
+      {lowBalance && (
+        <div
+          role="alert"
+          className="mt-3 rounded-2xl border border-rose-300/30 bg-rose-500/10 px-3 py-2 text-center text-[10px] font-bold leading-relaxed text-rose-100"
+        >
+          Low balance: {nextCartelas} cartela{nextCartelas === 1 ? "" : "s"} cost{nextCartelas === 1 ? "s" : ""}{" "}
+          {nextCost} ETB, but your wallet has {formatNumber(state.balance)} ETB. Top up in the Wallet tab.
+        </div>
+      )}
 
       {/* Number grid */}
       <section className="mt-3 rounded-3xl glass p-2.5" aria-label="Cartela numbers">

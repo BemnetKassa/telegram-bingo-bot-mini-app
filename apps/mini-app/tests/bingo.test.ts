@@ -158,20 +158,36 @@ describe("marks and line-only win patterns", () => {
     expect(findWinningPatterns(centreCounts).map((p) => p.id)).not.toContain("diag-main");
   });
 
-  it("defines exactly rows, columns and diagonals — no four-corners or full-house patterns", () => {
-    expect(WIN_PATTERNS).toHaveLength(12);
-    expect(WIN_PATTERNS.map((p) => p.id).some((id) => /corner|full/i.test(id))).toBe(false);
+  it("defines rows, columns, diagonals and four corners — no full-house pattern", () => {
+    expect(WIN_PATTERNS).toHaveLength(13);
+    expect(WIN_PATTERNS.map((p) => p.id)).toContain("corners");
+    expect(WIN_PATTERNS.map((p) => p.id).some((id) => /full/i.test(id))).toBe(false);
 
     const corners = blankMarks();
     corners[0][0] = true;
     corners[0][4] = true;
     corners[4][0] = true;
     corners[4][4] = true;
+    expect(findWinningPatterns(corners).map((p) => p.id)).toEqual(["corners"]);
+    expect(findWinningPatterns(corners)[0]?.label).toBe("Four Corners");
+
+    // Missing one corner is not a win.
+    corners[4][4] = false;
     expect(findWinningPatterns(corners)).toEqual([]);
+
+    // Called corner numbers on a real card complete the four-corners pattern.
+    const card = generateCartela(38);
+    const cornerCalls = [
+      card[0][0],
+      card[0][4],
+      card[4][0],
+      card[4][4],
+    ];
+    expect(findWinningPatterns(marksFromCalled(card, cornerCalls)).map((p) => p.id)).toContain("corners");
 
     const full = blankMarks().map((row) => row.map(() => true));
     expect(isFullHouse(full)).toBe(true);
-    // Full house still only satisfies the ordinary complete lines.
+    // Full house satisfies every winning pattern.
     expect(findWinningPatterns(full)).toHaveLength(WIN_PATTERNS.length);
   });
 

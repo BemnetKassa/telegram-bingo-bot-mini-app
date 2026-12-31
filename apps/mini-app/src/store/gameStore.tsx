@@ -596,6 +596,21 @@ export class GameStore {
       this.showToast(`You can select up to ${MAX_CARTELAS_PER_PLAYER} cartelas per round.`, "info");
       return;
     }
+    if (!alreadySelected) {
+      const cartelasAfter = current.length + 1;
+      const needed = cartelasAfter * round.stake;
+      if (this.state.balance < needed) {
+        haptic("error");
+        this.showToast(
+          `Low balance: ${cartelasAfter} cartela${cartelasAfter === 1 ? "" : "s"} ${
+            cartelasAfter === 1 ? "costs" : "cost"
+          } ${needed} ETB, but your wallet has ${formatNumber(this.state.balance)} ETB. Top up in the Wallet tab to pick it.`,
+          "error",
+        );
+        void this.refreshWallet({ silent: true });
+        return;
+      }
+    }
     haptic("select");
     const next = alreadySelected ? current.filter((c) => c !== cartela) : [...current, cartela];
     // Optimistic highlight; the next authoritative snapshot confirms or reverts it.

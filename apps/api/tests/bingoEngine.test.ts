@@ -17,7 +17,7 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-const LINE_PATTERN = /^(Row \d|Column [BINGO]|Diagonal [↘↙])$/;
+const LINE_PATTERN = /^(Row \d|Column [BINGO]|Diagonal [↘↙]|Four Corners)$/;
 
 let db: PGliteDb;
 let engine: BingoEngine | null = null;
@@ -74,7 +74,7 @@ describe("BingoEngine rules", () => {
     }
     expect(state.phase).toBe("finished");
     expect(state.called).toHaveLength(75);
-    // The first complete line (row, column or diagonal) wins the Derash: 10 ETB
+    // The first complete pattern (row, column, diagonal or four corners) wins the Derash: 10 ETB
     // gross minus the 20% app fee (2 ETB) = 8 ETB. A pending bot claim timer is
     // honoured even when the 75th ball is called.
     expect(state.winner).toMatchObject({ kind: "other", prize: 8 });
@@ -144,6 +144,52 @@ describe("BingoEngine rules", () => {
     expect(ledger.rows.some((r) => r.type === "refund")).toBe(false);
     expect(Number(ledger.rows.find((r) => r.type === "buy_in")?.balance_after)).toBe(0);
   }, 15_000);
+
+  it("blocks cartela selection when total Play + Main balance cannot cover all selected cartelas", async () => {
+    const config = testConfig();
+    const login = await loginOrRegister(db, config, { telegramId: 900000557, firstName: "LowBalance" });
+    expect(login.balance).toBe(10);
+
+    const local = new BingoEngine(db, config, {
+      registrationMs: 5_000,
+      callMinMs: 10,
+      callMaxMs: 10,
+      finishedMs: 1_000,
+      botMin: 0,
+      botMax: 0,
+    });
+    engine = local;
+    await local.start();
+
+    const initial = local.getRoundState(10, login.user.id);
+    const free: number[] = [];
+    for (let n = 1; n <= CARTELA_COUNT && free.length < 3; n += 1) {
+      if (!initial.takenCartelas[n]) free.push(n);
+    }
+    expect(free).toHaveLength(3);
+
+    // 10 ETB covers one cartela only.
+    expect((await local.selectCartela(login.user.id, "LowBalance", 10, free[0])).ok).toBe(true);
+    const rejected = await local.selectCartela(login.user.id, "LowBalance", 10, free[1]);
+    expect(rejected).toMatchObject({ ok: false, code: "INSUFFICIENT_FUNDS" });
+    expect(rejected.reason).toContain("Low balance");
+    expect(rejected.reason).toContain("20 ETB");
+    expect(local.getRoundState(10, login.user.id).playerCartelas).toEqual([free[0]]);
+
+    // Adding 10 ETB to Main raises the total to 20 ETB: a second cartela is allowed, a third is not.
+    await moveCoins(db, {
+      userId: login.user.id,
+      type: "admin_credit",
+      amount: 10,
+      idempotencyKey: "test:low-balance:topup",
+    });
+    expect((await local.selectCartela(login.user.id, "LowBalance", 10, free[1])).ok).toBe(true);
+    expect(await local.selectCartela(login.user.id, "LowBalance", 10, free[2])).toMatchObject({
+      ok: false,
+      code: "INSUFFICIENT_FUNDS",
+    });
+    expect(local.getRoundState(10, login.user.id).playerCartelas).toEqual([free[0], free[1]]);
+  });
 
   it("holds up to three cartelas per player, rejects a fourth, and settles a line claim on the chosen cartela", async () => {
     const config = testConfig();

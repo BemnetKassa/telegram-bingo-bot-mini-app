@@ -29,7 +29,7 @@ import { creditRefund, debitBuyIn, moveCoins } from "../services/wallet";
  *
  * One stake table (Play 10 ETB) runs a continuous loop: registration
  * (countdown + up to three cartela reservations per player) -> live (random
- * calls every ~3-4s; the first complete line wins the Derash) -> finished
+ * calls every ~3-4s; the first complete pattern wins the Derash) -> finished
  * (result pause + winner screen) -> next registration.
  *
  * Everything that touches ETB balances or results is persisted in Postgres/PGlite:
@@ -551,8 +551,8 @@ export class BingoEngine {
     table.calledSet.add(pick);
 
     if (!table.botTimer) {
-      // Win condition is strictly one complete line: a bot claims as soon as
-      // it completes any row, column or diagonal (FREE centre counts).
+      // Win condition is one complete pattern: a bot claims as soon as it
+      // completes any row, column, diagonal or all four corners (FREE centre counts).
       const claimed = table.bots
         .map((bot) => ({
           bot,
@@ -790,6 +790,31 @@ export class BingoEngine {
     if (!Number.isInteger(cartela) || cartela < 1 || cartela > CARTELA_COUNT) {
       return { ok: false, code: "INVALID_CARTELA", reason: `Choose a cartela between 1 and ${CARTELA_COUNT}.` };
     }
+
+    // Selecting a cartela the player already holds toggles it off (no balance check needed).
+    const initial = table.reservations.get(userId);
+    if (initial?.cartelas.includes(cartela)) {
+      const next = initial.cartelas.filter((c) => c !== cartela);
+      if (next.length === 0) table.reservations.delete(userId);
+      else table.reservations.set(userId, { name: initial.name || name || "Player", cartelas: next });
+      this.hooks.tableChanged(stake);
+      return { ok: true };
+    }
+
+    // Check the wallet before reserving so a low-balance player is blocked now,
+    // instead of reserving a cartela and being dropped when the round starts.
+    const wallet = await this.db.query<{ balance: number; play_balance: number }>(
+      "SELECT balance, play_balance FROM wallets WHERE user_id = $1",
+      [userId],
+    );
+    const available = wallet.rows[0]
+      ? Number(wallet.rows[0].balance) + Number(wallet.rows[0].play_balance)
+      : 0;
+
+    // Re-check table state after the async wallet lookup.
+    if (table.phase !== "registration" || table.locking) {
+      return { ok: false, code: "REGISTRATION_CLOSED", reason: "Cartela selection for this round is closed." };
+    }
     if (table.botCartelas.has(cartela)) {
       return { ok: false, code: "CARTELA_TAKEN", reason: `Cartela #${cartela} is already taken by another player.` };
     }
@@ -801,21 +826,25 @@ export class BingoEngine {
 
     const existing = table.reservations.get(userId);
     const current = existing?.cartelas ?? [];
-
-    // Selecting a cartela the player already holds toggles it off.
-    if (current.includes(cartela)) {
-      const next = current.filter((c) => c !== cartela);
-      if (next.length === 0) table.reservations.delete(userId);
-      else table.reservations.set(userId, { name: existing?.name || name || "Player", cartelas: next });
-      this.hooks.tableChanged(stake);
-      return { ok: true };
-    }
+    if (current.includes(cartela)) return { ok: true };
 
     if (current.length >= MAX_CARTELAS_PER_PLAYER) {
       return {
         ok: false,
         code: "MAX_CARTELAS",
         reason: `You can select up to ${MAX_CARTELAS_PER_PLAYER} cartelas per round.`,
+      };
+    }
+
+    const cartelasAfter = current.length + 1;
+    const needed = cartelasAfter * table.stake;
+    if (available < needed) {
+      return {
+        ok: false,
+        code: "INSUFFICIENT_FUNDS",
+        reason: `Low balance: ${cartelasAfter} cartela${cartelasAfter === 1 ? "" : "s"} ${
+          cartelasAfter === 1 ? "costs" : "cost"
+        } ${needed} ETB but your wallet has ${available} ETB. Top up in the Wallet tab.`,
       };
     }
 
@@ -858,7 +887,7 @@ export class BingoEngine {
       }
     }
     if (winningCartela === null) {
-      return { ok: false, code: "NO_BINGO", reason: "Not a Bingo yet — complete a row, column or diagonal!" };
+      return { ok: false, code: "NO_BINGO", reason: "Not a Bingo yet — complete a row, column, diagonal or all four corners!" };
     }
     const matched = (pattern ? winningPatterns.find((p) => p.label === pattern) : undefined) ?? winningPatterns[0];
     const claimEntry: WinnerRt = {

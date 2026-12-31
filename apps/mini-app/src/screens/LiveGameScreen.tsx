@@ -142,6 +142,7 @@ function WinnerModal() {
                       <CartelaImage
                         cartela={winner.cartela}
                         pattern={winner.pattern}
+                        called={round.called}
                         className="shadow-[0_10px_30px_rgba(0,0,0,0.45)] ring-1 ring-amber-200/20"
                       />
                     </div>

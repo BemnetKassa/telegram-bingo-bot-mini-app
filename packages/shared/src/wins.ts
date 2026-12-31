@@ -1,7 +1,7 @@
 import { FREE_MARK } from "./constants";
 import type { BingoCard, ClaimType } from "./types";
 
-export type LineKind = "row" | "column" | "diagonal";
+export type LineKind = "row" | "column" | "diagonal" | "corners";
 
 export interface LineDefinition {
   kind: LineKind;
@@ -19,10 +19,20 @@ function buildLines(): LineDefinition[] {
   }
   lines.push({ kind: "diagonal", index: 0, cells: Array.from({ length: 5 }, (_, i) => [i, i] as const) });
   lines.push({ kind: "diagonal", index: 1, cells: Array.from({ length: 5 }, (_, i) => [i, 4 - i] as const) });
+  lines.push({
+    kind: "corners",
+    index: 0,
+    cells: [
+      [0, 0],
+      [0, 4],
+      [4, 0],
+      [4, 4],
+    ] as const,
+  });
   return lines;
 }
 
-/** All 12 winning lines on a 5x5 card: 5 rows, 5 columns, 2 diagonals. */
+/** All 13 winning patterns on a 5x5 card: 5 rows, 5 columns, 2 diagonals and four corners. */
 export const WINNING_LINES: ReadonlyArray<LineDefinition> = buildLines();
 
 /** A cell counts as marked when it is the free centre or its number was called. */
@@ -37,7 +47,7 @@ export function isCellMarked(
   return value === FREE_MARK || called.has(value);
 }
 
-/** Every fully marked line (rows, columns, diagonals) on the card. */
+/** Every fully marked pattern (rows, columns, diagonals, four corners) on the card. */
 export function findCompletedLines(card: BingoCard, called: ReadonlySet<number>): LineDefinition[] {
   return WINNING_LINES.filter((line) =>
     line.cells.every(([r, c]) => isCellMarked(card, r, c, called)),

@@ -103,19 +103,31 @@ describe("win detection", () => {
   const row = WINNING_LINES.find((l) => l.kind === "row" && l.index === 1)!;
   const col = WINNING_LINES.find((l) => l.kind === "column" && l.index === 4)!;
   const diag = WINNING_LINES.find((l) => l.kind === "diagonal" && l.index === 0)!;
+  const corners = WINNING_LINES.find((l) => l.kind === "corners")!;
 
-  it("defines 5 rows, 5 columns and 2 diagonals", () => {
-    expect(WINNING_LINES).toHaveLength(12);
+  it("defines 5 rows, 5 columns, 2 diagonals and four corners", () => {
+    expect(WINNING_LINES).toHaveLength(13);
     expect(WINNING_LINES.filter((l) => l.kind === "diagonal")).toHaveLength(2);
+    expect(corners.cells).toEqual([
+      [0, 0],
+      [0, 4],
+      [4, 0],
+      [4, 4],
+    ]);
     // Centre cell is part of both diagonals and is free.
     const centre = WINNING_LINES.filter((l) => l.kind === "diagonal").every((l) => l.cells.some(([r, c]) => r === 2 && c === 2));
     expect(centre).toBe(true);
   });
 
-  it("detects a completed row, column and diagonal", () => {
+  it("detects a completed row, column, diagonal and four corners", () => {
     expect(countCompletedLines(card, calledFor(card, row.cells))).toBeGreaterThanOrEqual(1);
     expect(countCompletedLines(card, calledFor(card, col.cells))).toBeGreaterThanOrEqual(1);
     expect(findCompletedLines(card, calledFor(card, diag.cells)).some((l) => l.kind === "diagonal" && l.index === 0)).toBe(true);
+    const cornerCalls = calledFor(card, corners.cells);
+    expect(findCompletedLines(card, cornerCalls).some((l) => l.kind === "corners")).toBe(true);
+    expect(isValidClaim(card, cornerCalls, "line")).toBe(true);
+    cornerCalls.delete(card[4][4]);
+    expect(findCompletedLines(card, cornerCalls).some((l) => l.kind === "corners")).toBe(false);
   });
 
   it("does not report a line when one cell is missing", () => {

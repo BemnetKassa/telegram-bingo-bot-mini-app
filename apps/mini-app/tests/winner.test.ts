@@ -9,17 +9,21 @@ import { mapServerRound } from "../src/services/socketGameService";
 import { FREE_MARK, generateCartela } from "../src/utils/bingo";
 
 describe("winner cartela image", () => {
-  it("maps a winning pattern label to its five highlighted cells", () => {
+  it("maps a winning pattern label to its highlighted cells", () => {
     expect([...patternCells("Row 1")].sort()).toEqual(["0-0", "0-1", "0-2", "0-3", "0-4"]);
     expect([...patternCells("Column B")].sort()).toEqual(["0-0", "1-0", "2-0", "3-0", "4-0"]);
     expect(patternCells("Diagonal ↘").has("2-2")).toBe(true);
     expect(patternCells("Diagonal ↘").size).toBe(5);
+    expect([...patternCells("Four Corners")].sort()).toEqual(["0-0", "0-4", "4-0", "4-4"]);
     expect(patternCells("Not a pattern").size).toBe(0);
   });
 
-  it("renders all B-I-N-G-O columns/numbers and exactly the five winning numbers highlighted", () => {
+  it("renders all B-I-N-G-O columns/numbers and shows every marked number with the winning line bolded", () => {
     const card = generateCartela(38);
-    const svg = buildCartelaSvg(card, patternCells("Row 2"));
+    const row2 = card[1].filter((value) => value !== FREE_MARK);
+    const extraMarked = [card[0][0], card[4][4]];
+    const called = [...row2, ...extraMarked];
+    const svg = buildCartelaSvg(card, patternCells("Row 2"), called);
 
     for (const letter of ["B", "I", "N", "G", "O"]) {
       expect(svg).toContain(`>${letter}</text>`);
@@ -29,15 +33,17 @@ describe("winner cartela image", () => {
         if (value !== FREE_MARK) expect(svg).toContain(`>${value}</text>`);
       }
     }
-    // Row 2 is the only row highlighted; FREE centre is not part of it.
+    // Exactly the five winning-row cells get the bold gold winning style.
     expect(svg.match(/fill="url\(#win-fill\)"/g)).toHaveLength(5);
+    // All other marked numbers (the two extra called numbers + FREE centre) show the marked style.
+    expect(svg.match(/fill="url\(#mark-fill\)"/g)).toHaveLength(3);
     expect(svg).toContain(">FREE</text>");
 
-    // A diagonal win includes the FREE centre, still five highlighted cells.
+    // Without called numbers only WIN + FREE are marked; a diagonal win still has five bold cells.
     const diagonal = buildCartelaSvg(card, patternCells("Diagonal ↘"));
     expect(diagonal.match(/fill="url\(#win-fill\)"/g)).toHaveLength(5);
 
-    const uri = cartelaImageDataUri(card, patternCells("Row 2"));
+    const uri = cartelaImageDataUri(card, patternCells("Row 2"), called);
     expect(uri.startsWith("data:image/svg+xml;charset=utf-8,")).toBe(true);
     expect(decodeURIComponent(uri.split(",")[1])).toBe(svg);
   });

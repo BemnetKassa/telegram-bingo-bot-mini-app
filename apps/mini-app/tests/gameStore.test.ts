@@ -429,6 +429,37 @@ describe("GameStore resume & real-time sync", () => {
     expect(store.getState().selectedCartelas).toEqual([]);
   });
 
+  it("blocks cartela picks the total balance cannot cover and shows a low-balance error", () => {
+    const service = new FakeGameService();
+    store = new GameStore({ profile: PROFILE, balance: 10, service });
+    service.emitState({
+      ...blankRound(),
+      roundNo: 1,
+      gameId: "BBREG004",
+      registrationEndsAt: 5_000,
+    });
+    store.play(10);
+    expect(store.getState().view).toBe("cartela");
+
+    store.selectCartela(38);
+    expect(store.getState().selectedCartelas).toEqual([38]);
+    expect(service.selections).toEqual([38]);
+
+    // Second cartela would cost 20 ETB total, but the wallet only has 10 ETB.
+    store.selectCartela(12);
+    expect(store.getState().selectedCartelas).toEqual([38]);
+    expect(service.selections).toEqual([38]);
+    expect(store.getState().toast).toMatchObject({ tone: "error" });
+    expect(store.getState().toast?.text).toContain("Low balance");
+    expect(store.getState().toast?.text).toContain("2 cartelas");
+    expect(store.getState().toast?.text).toContain("20 ETB");
+
+    // Unselecting an owned cartela is always allowed, even with a low balance.
+    store.selectCartela(38);
+    expect(store.getState().selectedCartelas).toEqual([]);
+    expect(service.selections).toEqual([38, 38]);
+  });
+
   it("caps selection at three cartelas and sends a null clear from backToLobby", () => {
     const service = new FakeGameService();
     store = new GameStore({ profile: PROFILE, balance: 500, service });

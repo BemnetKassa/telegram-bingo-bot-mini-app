@@ -17,8 +17,8 @@ const RULES: ReadonlyArray<{ title: string; text: string }> = [
     text: "When a ball is called, daub it on your 5x5 card. Keep Automatic on to daub called numbers for you, or switch it off to mark them by hand.",
   },
   {
-    title: "Complete one line to win",
-    text: "Complete any single row, column or diagonal (the FREE centre counts), then tap BINGO! to win the Derash (80% of all stakes). The first complete line wins the round.",
+    title: "Complete a winning pattern",
+    text: "Complete any single row, column or diagonal, or mark all four corners (the FREE centre counts), then tap BINGO! to win the Derash (80% of all stakes). The first completed pattern wins the round.",
   },
   {
     title: "Watching is allowed",

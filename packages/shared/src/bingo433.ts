@@ -4,8 +4,8 @@ import type { BingoCard } from "./types";
 
 /**
  * JAH BINGO rules: deterministic cartelas keyed by cartela number, marking
- * helpers and win-pattern checks (rows, columns and diagonals only — the
- * centre FREE space counts; four corners and full house do not win).
+ * helpers and win-pattern checks (rows, columns, diagonals and all four
+ * corners — the centre FREE space counts; full house does not win by itself).
  * Shared by the API game engine (server-side validation/settlement) and the
  * Mini App (preview, auto-daub, claim UI) so both always agree on every card.
  */
@@ -195,7 +195,7 @@ export function isFullHouse(marks: BingoMarks): boolean {
 
 // ---------------------------------------------------------------- win patterns
 
-export type BingoWinKind = "row" | "column" | "diagonal";
+export type BingoWinKind = "row" | "column" | "diagonal" | "corners";
 
 export interface BingoWinPattern {
   id: string;
@@ -239,10 +239,22 @@ function buildWinPatterns(): BingoWinPattern[] {
     cells: Array.from({ length: BOARD_SIZE }, (_, i) => [i, BOARD_SIZE - 1 - i] as const),
   });
 
+  patterns.push({
+    id: "corners",
+    kind: "corners",
+    label: "Four Corners",
+    cells: [
+      [0, 0],
+      [0, BOARD_SIZE - 1],
+      [BOARD_SIZE - 1, 0],
+      [BOARD_SIZE - 1, BOARD_SIZE - 1],
+    ] as const,
+  });
+
   return patterns;
 }
 
-/** Every winning line: 5 rows, 5 columns and 2 diagonals (FREE centre counts). */
+/** Every winning pattern: 5 rows, 5 columns, 2 diagonals and four corners. */
 export const WIN_PATTERNS: ReadonlyArray<BingoWinPattern> = buildWinPatterns();
 
 export function findWinningPatterns(marks: BingoMarks): BingoWinPattern[] {

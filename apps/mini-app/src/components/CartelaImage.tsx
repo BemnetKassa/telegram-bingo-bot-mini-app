@@ -31,12 +31,15 @@ function cellKey(row: number, col: number): string {
 
 /**
  * Render a winner's 5x5 cartela as a standalone SVG: colored B-I-N-G-O column
- * headers, all 25 cells and the winning line's numbers highlighted in gold.
+ * headers, all 25 cells, every marked/called number shown in green and the
+ * winning line bolded in gold.
  */
 export function buildCartelaSvg(
   card: BingoCard,
   winningCells: ReadonlySet<string> = new Set(),
+  called: readonly number[] = [],
 ): string {
+  const calledSet = new Set(called);
   const parts: string[] = [];
   parts.push(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${VIEW_WIDTH}" height="${VIEW_HEIGHT}" viewBox="0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}" font-family="Inter, 'Segoe UI', Arial, sans-serif">`,
@@ -47,6 +50,10 @@ export function buildCartelaSvg(
         <stop offset="0" stop-color="#2a1a5e"/>
         <stop offset="0.55" stop-color="#1b1445"/>
         <stop offset="1" stop-color="#120f2d"/>
+      </linearGradient>
+      <linearGradient id="mark-fill" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#00e676"/>
+        <stop offset="1" stop-color="#00b894"/>
       </linearGradient>
       <linearGradient id="win-fill" x1="0" y1="0" x2="1" y2="1">
         <stop offset="0" stop-color="#fde68a"/>
@@ -71,21 +78,22 @@ export function buildCartelaSvg(
     );
   });
 
-  // 5x5 cells with the winning line highlighted
+  // 5x5 cells: all marked numbers are highlighted, with the winning line bolded in gold.
   card.forEach((row, r) => {
     row.forEach((value, c) => {
       const x = MARGIN + c * (CELL_SIZE + GAP);
       const y = BODY_TOP + r * (CELL_SIZE + GAP);
       const free = value === FREE_MARK;
       const winning = winningCells.has(cellKey(r, c));
+      const marked = free || calledSet.has(value);
 
       if (winning) {
         parts.push(
-          `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${CELL_SIZE.toFixed(2)}" height="${CELL_SIZE.toFixed(2)}" rx="9" fill="url(#win-fill)" stroke="#fef3c7" stroke-width="2" filter="url(#win-glow)"/>`,
+          `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${CELL_SIZE.toFixed(2)}" height="${CELL_SIZE.toFixed(2)}" rx="9" fill="url(#win-fill)" stroke="#fef3c7" stroke-width="2.5" filter="url(#win-glow)"/>`,
         );
-      } else if (free) {
+      } else if (marked) {
         parts.push(
-          `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${CELL_SIZE.toFixed(2)}" height="${CELL_SIZE.toFixed(2)}" rx="9" fill="#3a2c12" stroke="#fbbf24" stroke-opacity="0.55" stroke-width="1.5"/>`,
+          `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${CELL_SIZE.toFixed(2)}" height="${CELL_SIZE.toFixed(2)}" rx="9" fill="url(#mark-fill)" stroke="#d1fae5" stroke-opacity="0.75" stroke-width="1.5"/>`,
         );
       } else {
         parts.push(
@@ -97,11 +105,11 @@ export function buildCartelaSvg(
       const centerY = (y + CELL_SIZE / 2).toFixed(2);
       if (free) {
         parts.push(
-          `<text x="${centerX}" y="${centerY}" text-anchor="middle" dominant-baseline="central" font-size="9" font-weight="900" letter-spacing="0.6" fill="${winning ? "#2a1600" : "#fcd34d"}">FREE</text>`,
+          `<text x="${centerX}" y="${centerY}" text-anchor="middle" dominant-baseline="central" font-size="9" font-weight="900" letter-spacing="0.6" fill="${winning ? "#2a1600" : "#04221a"}">FREE</text>`,
         );
       } else {
         parts.push(
-          `<text x="${centerX}" y="${centerY}" text-anchor="middle" dominant-baseline="central" font-size="21" font-weight="800" fill="${winning ? "#2a1600" : "#f8fafc"}">${value}</text>`,
+          `<text x="${centerX}" y="${centerY}" text-anchor="middle" dominant-baseline="central" font-size="21" font-weight="${winning ? "900" : "800"}" fill="${winning || marked ? "#04221a" : "#f8fafc"}">${value}</text>`,
         );
       }
     });
@@ -114,8 +122,9 @@ export function buildCartelaSvg(
 export function cartelaImageDataUri(
   card: BingoCard,
   winningCells: ReadonlySet<string> = new Set(),
+  called: readonly number[] = [],
 ): string {
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(buildCartelaSvg(card, winningCells))}`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(buildCartelaSvg(card, winningCells, called))}`;
 }
 
 export function patternCells(pattern: string): Set<string> {
@@ -130,21 +139,23 @@ export interface CartelaImageProps {
   cartela: number;
   /** Winning line label (Row 1, Column B, Diagonal ↘...) to highlight. */
   pattern: string;
+  /** All numbers called in the round, shown as marked alongside the winning pattern. */
+  called?: readonly number[];
   className?: string;
 }
 
-/** Winner cartela rendered as a responsive image with its winning numbers highlighted. */
-export function CartelaImage({ cartela, pattern, className = "" }: CartelaImageProps) {
+/** Winner cartela rendered as a responsive image with marked numbers and the bold winning pattern. */
+export function CartelaImage({ cartela, pattern, called = [], className = "" }: CartelaImageProps) {
   const winningCells = useMemo(() => patternCells(pattern), [pattern]);
   const src = useMemo(
-    () => cartelaImageDataUri(generateCartela(cartela), winningCells),
-    [cartela, winningCells],
+    () => cartelaImageDataUri(generateCartela(cartela), winningCells, called),
+    [cartela, winningCells, called],
   );
 
   return (
     <img
       src={src}
-      alt={`Cartela #${cartela} with winning ${pattern} numbers highlighted`}
+      alt={`Cartela #${cartela} with all marked numbers and winning ${pattern} pattern highlighted`}
       className={`block h-auto w-full select-none rounded-2xl ${className}`}
       draggable={false}
     />
