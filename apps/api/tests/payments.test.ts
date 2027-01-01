@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { ADMIN_TELEGRAM_ID, createTestApp, login, TEST_BOT_TOKEN } from "./helpers";
 import type { AppInstance } from "../src/app";
+import { debitBuyIn } from "../src/services/wallet";
 
 const botHeader = { "x-bot-token": TEST_BOT_TOKEN };
 
@@ -282,12 +283,16 @@ describe("phone registration, deposits and withdrawals", () => {
     expect(created.status).toBe(200);
     expect(created.body.request).toMatchObject({ kind: "withdrawal", status: "pending", phone: "+251933333333" });
 
+    // The Main Wallet is debited immediately when the pending request is created.
+    const pendingProfile = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
+    expect(pendingProfile.body).toMatchObject({ balance: 500, playBalance: 10, mainBalance: 490 });
+
     const approve = await request(instance.app)
       .post("/api/bot/admin/payments/approve")
       .set(botHeader)
       .send({ telegramId: ADMIN_TELEGRAM_ID, requestId: created.body.request.id });
     expect(approve.status).toBe(200);
-    // Only the Main Wallet is debited: 500 - 10 = 490, Play stays at 10.
+    // Approval does not debit the same withdrawal a second time.
     expect(approve.body).toMatchObject({ balance: 500, playBalance: 10, mainBalance: 490 });
 
     const after = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
@@ -298,6 +303,126 @@ describe("phone registration, deposits and withdrawals", () => {
       balanceAfter: 490,
       walletKind: "main",
     });
+  });
+
+  it("holds withdrawal funds while pending, blocks gameplay spending, and refunds a rejected request", async () => {
+    const telegramId = 810012;
+    await registerFromBot(instance, telegramId, "PendingHold");
+    await registerPhone(instance, telegramId, "0913131313");
+    await insertFinishedGames(instance, telegramId, 10);
+    await creditMain(instance, telegramId, 200); // Play 10, Main 200.
+
+    const first = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 150 });
+    expect(first.status).toBe(200);
+    const requestId = first.body.request.id as string;
+    expect(first.body.request).toMatchObject({ kind: "withdrawal", status: "pending", amount: 150 });
+
+    // 150 ETB is deducted from Main immediately while the request is still pending.
+    const pending = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
+    expect(pending.body).toMatchObject({ balance: 60, playBalance: 10, mainBalance: 50 });
+    expect(pending.body.entries[0]).toMatchObject({
+      type: "withdrawal",
+      amount: -150,
+      balanceAfter: 50,
+      walletKind: "main",
+    });
+
+    // The held funds cannot be withdrawn a second time.
+    const tooMuch = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 51 });
+    expect(tooMuch.status).toBe(400);
+    expect(tooMuch.body.error.code).toBe("INSUFFICIENT_FUNDS");
+
+    // Nor can they be spent on a game entry: the total available is now 60 (10 Play + 50 Main).
+    const user = await instance.db.query<{ id: string }>("SELECT id FROM users WHERE telegram_id = $1", [telegramId]);
+    await expect(
+      debitBuyIn(instance.db, {
+        userId: user.rows[0].id,
+        amount: 100,
+        idempotencyKey: "test:pending-withdrawal-gameplay-conflict",
+      }),
+    ).rejects.toMatchObject({ code: "INSUFFICIENT_FUNDS" });
+    const afterGameplay = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
+    expect(afterGameplay.body).toMatchObject({ balance: 60, playBalance: 10, mainBalance: 50 });
+
+    // Approving the pending request does not debit a second time.
+    const approve = await request(instance.app)
+      .post("/api/bot/admin/payments/approve")
+      .set(botHeader)
+      .send({ telegramId: ADMIN_TELEGRAM_ID, requestId });
+    expect(approve.status).toBe(200);
+    expect(approve.body).toMatchObject({ balance: 60, playBalance: 10, mainBalance: 50 });
+    expect(approve.body.request.status).toBe("approved");
+
+    // A second withdrawal is deducted immediately; rejecting it returns the held amount to Main.
+    const second = await createRequest(instance, { telegramId, kind: "withdrawal", method: "manual", amount: 50 });
+    expect(second.status).toBe(200);
+    const secondId = second.body.request.id as string;
+    const held = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
+    expect(held.body).toMatchObject({ balance: 10, playBalance: 10, mainBalance: 0 });
+
+    const reject = await request(instance.app)
+      .post("/api/bot/admin/payments/reject")
+      .set(botHeader)
+      .send({ telegramId: ADMIN_TELEGRAM_ID, requestId: secondId, reason: "Wrong number" });
+    expect(reject.status).toBe(200);
+    expect(reject.body.request).toMatchObject({ status: "rejected", note: "Wrong number" });
+
+    const refunded = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
+    expect(refunded.body).toMatchObject({ balance: 60, playBalance: 10, mainBalance: 50 });
+    expect(refunded.body.entries[0]).toMatchObject({
+      type: "refund",
+      amount: 50,
+      balanceAfter: 50,
+      walletKind: "main",
+    });
+
+    // Rejecting again is refused and cannot refund twice.
+    const rejectAgain = await request(instance.app)
+      .post("/api/bot/admin/payments/reject")
+      .set(botHeader)
+      .send({ telegramId: ADMIN_TELEGRAM_ID, requestId: secondId, reason: "Duplicate" });
+    expect(rejectAgain.status).toBe(409);
+    const stillRefunded = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
+    expect(stillRefunded.body).toMatchObject({ balance: 60, playBalance: 10, mainBalance: 50 });
+  });
+
+  it("handles pending withdrawals created before immediate debit without double charging or refunding", async () => {
+    const telegramId = 810013;
+    await registerFromBot(instance, telegramId, "LegacyPending");
+    await registerPhone(instance, telegramId, "0914141414");
+    await insertFinishedGames(instance, telegramId, 10);
+    await creditMain(instance, telegramId, 100); // Play 10, Main 100.
+    const user = await instance.db.query<{ id: string }>("SELECT id FROM users WHERE telegram_id = $1", [telegramId]);
+    const userId = user.rows[0].id;
+
+    const insertLegacyPending = async (amount: number) => {
+      const id = randomUUID();
+      await instance.db.query(
+        `INSERT INTO payment_requests (id, user_id, kind, method, phone, amount, status, created_at)
+         VALUES ($1, $2, 'withdrawal', 'manual', '+251914141414', $3, 'pending', now())`,
+        [id, userId, amount],
+      );
+      return id;
+    };
+
+    // Legacy pending withdrawal has not debited yet: approval performs the debit once.
+    const legacyToApprove = await insertLegacyPending(25);
+    const approve = await request(instance.app)
+      .post("/api/bot/admin/payments/approve")
+      .set(botHeader)
+      .send({ telegramId: ADMIN_TELEGRAM_ID, requestId: legacyToApprove });
+    expect(approve.status).toBe(200);
+    expect(approve.body).toMatchObject({ balance: 85, playBalance: 10, mainBalance: 75 });
+
+    // Legacy pending withdrawal that was never debited is rejected without a refund.
+    const legacyToReject = await insertLegacyPending(15);
+    const reject = await request(instance.app)
+      .post("/api/bot/admin/payments/reject")
+      .set(botHeader)
+      .send({ telegramId: ADMIN_TELEGRAM_ID, requestId: legacyToReject, reason: "Expired" });
+    expect(reject.status).toBe(200);
+    const profile = await request(instance.app).get(`/api/bot/profile?telegramId=${telegramId}`).set(botHeader);
+    expect(profile.body).toMatchObject({ balance: 85, playBalance: 10, mainBalance: 75 });
   });
 
   it("sends withdrawals to any valid Telebirr number chosen by the player", async () => {

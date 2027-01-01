@@ -170,8 +170,10 @@ export const MAX_PAYMENT_MESSAGE_LENGTH = 4000;
 
 /**
  * Creates a pending manual payment request. Deposits are credited only when an
- * admin approves; withdrawals are checked against the 10-game rule and balance
- * up front, then paid out manually.
+ * admin approves. Withdrawals are checked against the 10-game rule and balance
+ * up front, then the requested amount is debited from the Main Wallet
+ * immediately so the player cannot spend funds that are awaiting payout. A
+ * rejected withdrawal is refunded to the Main Wallet.
  */
 export async function createPaymentRequest(db: Db, config: AppConfig, input: CreatePaymentInput): Promise<PaymentRequestView> {
   if (input.kind === "deposit" && input.method !== "telebirr") {
@@ -209,11 +211,32 @@ export async function createPaymentRequest(db: Db, config: AppConfig, input: Cre
   const paymentMessage = input.paymentMessage?.trim().slice(0, MAX_PAYMENT_MESSAGE_LENGTH) || null;
   const id = randomUUID();
   const now = new Date();
-  await db.query(
-    `INSERT INTO payment_requests (id, user_id, kind, method, phone, amount, reference, payment_message, status, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9)`,
-    [id, input.userId, input.kind, input.method, phone, input.amount, input.reference ?? null, paymentMessage, now],
-  );
+  if (input.kind === "withdrawal") {
+    // Debit and request creation happen atomically: either both commit (funds
+    // are held immediately) or the whole transaction rolls back (no request).
+    // The idempotency key matches approval so approving later cannot debit twice.
+    await db.transaction(async (tx) => {
+      const move = await moveCoins(tx, {
+        userId: input.userId,
+        type: "withdrawal",
+        amount: -input.amount,
+        idempotencyKey: `payment:${id}`,
+        walletKind: "main",
+        metadata: { requestId: id, method: input.method, phone },
+      });
+      await tx.query(
+        `INSERT INTO payment_requests (id, user_id, kind, method, phone, amount, reference, payment_message, status, created_at, ledger_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9, $10)`,
+        [id, input.userId, input.kind, input.method, phone, input.amount, input.reference ?? null, paymentMessage, now, move.entryId],
+      );
+    });
+  } else {
+    await db.query(
+      `INSERT INTO payment_requests (id, user_id, kind, method, phone, amount, reference, payment_message, status, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9)`,
+      [id, input.userId, input.kind, input.method, phone, input.amount, input.reference ?? null, paymentMessage, now],
+    );
+  }
   return {
     id,
     kind: input.kind,
@@ -287,7 +310,9 @@ export interface ReviewResult {
 
 /**
  * Approves a pending request: deposits are credited to the Play Wallet,
- * withdrawals are debited from the Main Wallet, both idempotently.
+ * withdrawals are debited from the Main Wallet, both idempotently. New
+ * withdrawals were already debited when the request was created, so the debit
+ * is a no-op via its idempotency key; older pending withdrawals are debited here.
  */
 export async function approvePaymentRequest(db: Db, requestId: string, adminUserId: string | null): Promise<ReviewResult> {
   const result = await db.transaction(async (tx) => {
@@ -329,14 +354,37 @@ export async function rejectPaymentRequest(
   adminUserId: string | null,
   reason: string | null,
 ): Promise<PaymentRequestView> {
-  const found = await db.query<PaymentRequestRow>("SELECT * FROM payment_requests WHERE id = $1", [requestId]);
-  const row = found.rows[0];
-  if (!row) throw new AppError("NOT_FOUND", "Payment request not found", 404);
-  if (row.status !== "pending") throw new AppError("ALREADY_REVIEWED", `Request is already ${row.status}`, 409);
-  const updated = await db.query<PaymentRequestRow>(
-    `UPDATE payment_requests SET status = 'rejected', reviewed_at = $1, reviewed_by = $2, note = $3
-     WHERE id = $4 RETURNING *`,
-    [new Date(), adminUserId, reason, requestId],
-  );
-  return toView(updated.rows[0]);
+  return db.transaction(async (tx) => {
+    const found = await tx.query<PaymentRequestRow>("SELECT * FROM payment_requests WHERE id = $1 FOR UPDATE", [requestId]);
+    const row = found.rows[0];
+    if (!row) throw new AppError("NOT_FOUND", "Payment request not found", 404);
+    if (row.status !== "pending") throw new AppError("ALREADY_REVIEWED", `Request is already ${row.status}`, 409);
+
+    if (row.kind === "withdrawal") {
+      // New withdrawals are debited when created; return the held funds to the
+      // Main Wallet on rejection. Older pending requests (created before the
+      // immediate-debit change) have no withdrawal ledger entry, so nothing to refund.
+      const debit = await tx.query<{ id: string }>(
+        "SELECT id FROM ledger_entries WHERE idempotency_key = $1 AND type = 'withdrawal'",
+        [`payment:${row.id}`],
+      );
+      if (debit.rows.length > 0) {
+        await moveCoins(tx, {
+          userId: row.user_id,
+          type: "refund",
+          amount: Number(row.amount),
+          idempotencyKey: `payment:${row.id}:refund`,
+          walletKind: "main",
+          metadata: { requestId: row.id, kind: "withdrawal_refund", reason },
+        });
+      }
+    }
+
+    const updated = await tx.query<PaymentRequestRow>(
+      `UPDATE payment_requests SET status = 'rejected', reviewed_at = $1, reviewed_by = $2, note = $3
+       WHERE id = $4 RETURNING *`,
+      [new Date(), adminUserId, reason, requestId],
+    );
+    return toView(updated.rows[0]);
+  });
 }

@@ -120,9 +120,9 @@ export function WalletScreen() {
         </button>
       </section>
       <p className="mt-2 px-1 text-[10px] leading-relaxed text-white/40">
-        Deposits are Telebirr-only and credited to your Play Wallet from the Telegram bot menu. Withdrawals
-        are paid from your Main Wallet and reviewed there too. Your wallets update here once a request is
-        approved.
+        Deposits are Telebirr-only and credited to your Play Wallet from the Telegram bot menu once
+        approved. Withdrawals are paid from your Main Wallet: the requested amount is deducted as soon as
+        you submit the request and returned to your Main Wallet if it is rejected.
       </p>
 
       {/* Payment requests */}
